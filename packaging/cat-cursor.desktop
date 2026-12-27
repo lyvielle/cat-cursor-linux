@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cat Cursor
+GenericName=Animated Cursor Companion
+Comment=An animated cat (or fox, bunny, bear, puppy, or superhero) that chases your mouse pointer
+Exec=cat-cursor
+Icon=cat-cursor
+Terminal=false
+Categories=Utility;Amusement;DesktopSettings;
+Keywords=cat;cursor;mouse;pointer;pet;desktop;animated;
+StartupNotify=false

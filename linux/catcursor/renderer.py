@@ -1,0 +1,142 @@
+"""Native SDF shader bridge — loads _catshader.so and renders character & spark QImages."""
+
+from __future__ import annotations
+
+import ctypes
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtGui import QImage
+
+from .rig import CANVAS_H, CANVAS_W, RigFrame
+
+
+def _find_or_build_lib() -> ctypes.CDLL:
+    # libgomp reads this when the library loads. By default its helper threads keep spinning after every frame:
+    # 125% of a core at 60 FPS, against 47% when they sleep, for the same render time.
+    os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here / "_catshader.so",
+        here.parents[2] / "lib" / "cat-cursor" / "_catshader.so",  # PREFIX/share/cat-cursor/catcursor -> PREFIX/lib
+        Path("/usr/lib64/cat-cursor/_catshader.so"),
+        Path("/usr/lib/cat-cursor/_catshader.so"),
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return ctypes.CDLL(str(cand))
+
+    # Development mode fallback: compile _shader.c + _wlidle.c on the fly into cache/local dir
+    src = here / "_shader.c"
+    idle_src = here / "_wlidle.c"
+    if not src.is_file():
+        raise RuntimeError(f"Missing native shader library and source: {src}")
+    target = here / "_catshader.so"
+    if not os.access(here, os.W_OK):
+        cache_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cat-cursor"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        target = cache_dir / "_catshader.so"
+    newest = max(src.stat().st_mtime, idle_src.stat().st_mtime if idle_src.is_file() else 0.0)
+    if not target.is_file() or target.stat().st_mtime < newest:
+        tmp = target.with_suffix(".so.tmp")
+        sources = [str(src)] + ([str(idle_src)] if idle_src.is_file() else [])
+        subprocess.run(
+            ["gcc", "-O3", "-fopenmp", "-shared", "-fPIC", *sources, "-lm", "-ldl", "-lpthread", "-o", str(tmp)],
+            check=True,
+        )
+        os.replace(tmp, target)
+    return ctypes.CDLL(str(target))
+
+
+class Renderer:
+    _instance: Optional[Renderer] = None
+
+    def __init__(self) -> None:
+        self._lib = _find_or_build_lib()
+        self._render_char = self._lib.render_character
+        self._render_char.argtypes = [
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_void_p,
+        ]
+        self._render_char.restype = None
+
+        self._render_sparks = self._lib.render_sparks
+        self._render_sparks.argtypes = [
+            ctypes.POINTER(ctypes.c_float),
+            ctypes.c_int,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_float,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_void_p,
+        ]
+        self._render_sparks.restype = None
+
+    @classmethod
+    def shared(cls) -> Renderer:
+        if cls._instance is None:
+            cls._instance = cls()
+        return cls._instance
+
+    def render_character(
+        self,
+        frame: RigFrame,
+        width: int,
+        height: int,
+        scale: float,
+        off_x: float = 0.0,
+        off_y: float = 0.0,
+    ) -> QImage:
+        width = max(1, int(width))
+        height = max(1, int(height))
+        buf = bytearray(width * height * 4)
+        if frame.prim_count > 0:
+            u_arr = (ctypes.c_float * 64)(*frame.uniforms)
+            p_arr = (ctypes.c_float * len(frame.prims))(*frame.prims)
+            out_ptr = (ctypes.c_uint8 * len(buf)).from_buffer(buf)
+            self._render_char(
+                u_arr, p_arr, frame.prim_count,
+                width, height,
+                float(scale), float(off_x), float(off_y),
+                ctypes.byref(out_ptr),
+            )
+        img = QImage(buf, width, height, width * 4, QImage.Format.Format_ARGB32_Premultiplied)
+        return img.copy()
+
+    def render_sparks(
+        self,
+        sparks: list[float],
+        view_x: float,
+        view_y: float,
+        view_w: float,
+        view_h: float,
+        width: int,
+        height: int,
+    ) -> QImage:
+        width = max(1, int(width))
+        height = max(1, int(height))
+        buf = bytearray(width * height * 4)
+        count = len(sparks) // 12
+        if count > 0:
+            s_arr = (ctypes.c_float * len(sparks))(*sparks)
+            out_ptr = (ctypes.c_uint8 * len(buf)).from_buffer(buf)
+            self._render_sparks(
+                s_arr, count,
+                float(view_x), float(view_y), float(view_w), float(view_h),
+                width, height,
+                ctypes.byref(out_ptr),
+            )
+        img = QImage(buf, width, height, width * 4, QImage.Format.Format_ARGB32_Premultiplied)
+        return img.copy()

@@ -1,0 +1,24 @@
+#!/usr/bin/python3
+"""Launcher for Cat Cursor on Linux."""
+
+import os
+import sys
+from pathlib import Path
+
+# A checkout runs its own code (so its tests test it); /usr/bin/cat-cursor finds the installed copy
+_script = Path(__file__).resolve()
+for _candidate in (
+    _script.parent,
+    Path("/usr/share/cat-cursor"),
+):
+    if (_candidate / "catcursor").is_dir():
+        sys.path.insert(0, str(_candidate))
+        # Installed: a __pycache__ written there (when run as root) would outlive the package
+        if str(_candidate).startswith("/usr/"):
+            sys.dont_write_bytecode = True
+        break
+
+from catcursor.app import main
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,7 @@
+{
+  "uuid": "cat-cursor@lyvielle.github.io",
+  "name": "Cat Cursor helper",
+  "description": "Tells Cat Cursor where the pointer is. On GNOME with Wayland, apps can't ask for it themselves. It shares nothing else.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51", "52"],
+  "url": "https://github.com/lyvielle/cat-cursor-linux"
+}

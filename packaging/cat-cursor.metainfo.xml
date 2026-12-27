@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.lyvielle.CatCursorLinux</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+  <name>Cat Cursor</name>
+  <summary>An animated character that chases your mouse pointer</summary>
+  <description>
+    <p>
+      Cat Cursor puts an animated cat (or fox, bunny, bear, puppy, superhero, emoji or your own
+      picture) on your desktop that runs after your mouse pointer. Leave the mouse alone and it plays
+      with a toy. It works on KDE Plasma, GNOME, Hyprland and other Wayland desktops, and on X11.
+    </p>
+    <p>
+      Features include 18 built-in characters (including 6 superheroes with lightning, fire, ice,
+      earthquake, shadow, and stardust powers), interactive reactions (walking, running, sitting,
+      napping, paw taps, scrolling rolls, gentle-shake purrs, hard-shake dizzy falls, volume talks,
+      and a throwable ball of yarn), sound effects, five languages, and settings in two designs.
+    </p>
+  </description>
+  <launchable type="desktop-id">cat-cursor.desktop</launchable>
+  <url type="homepage">https://github.com/lyvielle/cat-cursor-linux</url>
+  <provides>
+    <binary>cat-cursor</binary>
+  </provides>
+  <releases>
+    <release version="1.4.0" date="2026-12-27">
+      <description>
+        <p>Cat Cursor 1.4 for Linux: languages, toys, the play move, the two settings designs and your own pointer picture. Adds GNOME on Wayland, faster Hyprland tracking, an installer for most distributions, and keeps the cat smooth while a dialog is open.</p>
+      </description>
+    </release>
+    <release version="1.3.0-6" date="2026-12-25">
+      <description>
+        <p>Fixed Fedora 44 KDE Plasma cursor theme discovery by installing cat-cursor-dot/cat-cursor-blank into ~/.icons alongside ~/.local/share/icons, and added native Wayland ext_idle_notifier_v1 typing detection for "Step aside while I type".</p>
+      </description>
+    </release>
+    <release version="1.3.0-5" date="2026-12-25">
+      <description>
+        <p>Fixed KDE Plasma 6 Wayland arrow hiding by generating native cursors_scalable SVG cursors alongside XCursor binaries, and moved cursor theme switching to a non-blocking background worker to eliminate any FPS impact.</p>
+      </description>
+    </release>
+    <release version="1.3.0-4" date="2026-12-25">
+      <description>
+        <p>Added multi-monitor overlay support, 4-5x faster SDF shader with dirty-rect repaints, smooth non-jumping Studio scrollbars, "Step aside while I type", built-in Emoji picker, and global Ctrl+Alt+Shift+C toggle shortcut.</p>
+      </description>
+    </release>
+    <release version="1.3.0-3" date="2026-12-25">
+      <description>
+        <p>Added native Wayland "Hide the normal arrow" and "Show a dot where you click" via inherited XCursor themes (preserving text, hand, and resize cursors) with a crash-safe watchdog restore.</p>
+      </description>
+    </release>
+    <release version="1.3.0-2" date="2026-12-25">
+      <description>
+        <p>Full Wayland reaction parity: added pointer-only udev rule for out-of-the-box click, right-click, drag, and standard/hi-res scroll wheel animations, plus systemd/KWin app-launch loading spinner and popup menu shrink reactions.</p>
+      </description>
+    </release>
+    <release version="1.3.0" date="2026-12-25">
+      <description>
+        <p>First native Fedora Linux release with KDE Plasma Wayland (LayerShellQt + KWin) and X11 support, all 18 characters including 6 superheroes with powers, sound effects, and Customize Studio.</p>
+      </description>
+    </release>
+  </releases>
+</component>

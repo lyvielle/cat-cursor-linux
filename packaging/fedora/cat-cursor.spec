@@ -1,0 +1,81 @@
+%global debug_package %{nil}
+
+Name:           cat-cursor
+Version:        1.4.0
+Release:        1%{?dist}
+Summary:        Animated character that chases your mouse pointer
+
+License:        LicenseRef-Unlicensed
+URL:            https://github.com/lyvielle/cat-cursor-linux
+Source0:        %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+
+BuildRequires:  gcc
+BuildRequires:  python3
+BuildRequires:  python3-pyside6
+Requires:       python3 >= 3.10
+Requires:       python3-pyside6
+Requires:       python3-evdev
+# Fedora and openSUSE name the Qt 6 parts differently
+%if 0%{?suse_version}
+Requires:       qt6-wayland
+Requires:       qt6-multimedia
+Requires:       layer-shell-qt6
+%else
+Requires:       qt6-qtwayland
+Requires:       qt6-qtmultimedia
+Requires:       layer-shell-qt
+%endif
+Recommends:     wireplumber
+
+%description
+Cat Cursor puts an animated cat (or fox, bunny, bear, puppy, superhero, emoji
+or your own picture) on your desktop that runs after your mouse pointer, plays
+with toys when you leave the mouse alone and reacts to clicks and scrolling.
+
+Works on KDE Plasma, GNOME, Hyprland and other Wayland desktops, and on X11.
+
+%prep
+%autosetup -n cat-cursor-linux-%{version}
+
+%build
+bash packaging/install-files.sh "$PWD/stage" %{_prefix} %{__python3}
+
+%install
+cp -a stage/. %{buildroot}/
+
+%check
+PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen CATCURSOR_DIR="$PWD/check" %{buildroot}%{_datadir}/%{name}/cat-cursor --logictest > check.log || { cat check.log; exit 1; }
+tail -1 check.log
+
+%post
+udevadm control --reload-rules >/dev/null 2>&1 || :
+udevadm trigger --subsystem-match=input --action=change >/dev/null 2>&1 || :
+
+%postun
+udevadm control --reload-rules >/dev/null 2>&1 || :
+
+%files
+%doc README.md
+%{_bindir}/%{name}
+%{_datadir}/%{name}/
+%{_prefix}/lib/%{name}/
+%{_datadir}/applications/cat-cursor.desktop
+%{_datadir}/metainfo/cat-cursor.metainfo.xml
+%{_datadir}/icons/hicolor/*/apps/cat-cursor.png
+%{_datadir}/gnome-shell/extensions/cat-cursor@lyvielle.github.io/
+%{_prefix}/lib/udev/rules.d/72-cat-cursor-pointer.rules
+
+%changelog
+* Sun Dec 27 2026 lyvielle <124524827+lyvielle@users.noreply.github.com> - 1.4.0-1
+- Cat Cursor 1.4 for Linux: languages, toys, play move, the two new settings designs, your own pointer picture
+- GNOME on Wayland (with a small GNOME Shell extension), Hyprland through its socket, any Wayland desktop through XWayland
+- Smoother while a colour picker or other dialog is open; less CPU while drawing
+- Builds for openSUSE from the same spec
+
+* Fri Dec 25 2026 Sean Muilenburg <InsanityGamer@users.noreply.github.com> - 1.3.0-6
+- Install generated cursor themes into ~/.icons as well as ~/.local/share/icons so plasma-apply-cursortheme and libXcursor discover and apply them immediately on Fedora 44
+- Also emit org.kde.KGlobalSettings notifyChange(CursorChanged) so KWin reloads updated SVG cursors immediately
+- Implement native Wayland ext_idle_notifier_v1 typing detection ("Step aside while I type") with zero keyboard device access
+
+* Fri Dec 25 2026 Sean Muilenburg <InsanityGamer@users.noreply.github.com> - 1.3.0-1
+- Initial Fedora Linux port and RPM package for Cat Cursor 1.3.0

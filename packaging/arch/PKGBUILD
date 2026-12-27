@@ -1,0 +1,29 @@
+# Arch Linux, CachyOS, Manjaro, EndeavourOS: makepkg -si
+pkgname=cat-cursor
+pkgver=1.4.0
+pkgrel=1
+pkgdesc="Animated character that chases your mouse pointer"
+arch=('x86_64' 'aarch64')
+url="https://github.com/lyvielle/cat-cursor-linux"
+license=('LicenseRef-Unlicensed')
+depends=('python' 'pyside6' 'python-evdev' 'qt6-wayland' 'qt6-multimedia' 'layer-shell-qt' 'gcc-libs')
+makedepends=('git' 'gcc')
+optdepends=('wireplumber: reacts when you change the volume')
+options=('!debug')
+source=("$pkgname::git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+build() {
+  cd $pkgname
+  bash packaging/install-files.sh "$srcdir/stage" /usr /usr/bin/python3
+}
+
+check() {
+  PYTHONDONTWRITEBYTECODE=1 QT_QPA_PLATFORM=offscreen CATCURSOR_DIR="$srcdir/check" "$srcdir/stage/usr/share/cat-cursor/cat-cursor" --logictest \
+    > "$srcdir/check.log" || { cat "$srcdir/check.log"; return 1; }
+  tail -1 "$srcdir/check.log"
+}
+
+package() {
+  cp -a "$srcdir/stage/." "$pkgdir/"
+}
