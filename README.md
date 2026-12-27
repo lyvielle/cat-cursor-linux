@@ -6,7 +6,7 @@ A little cat that runs after your mouse pointer. Or a fox. Or a bunny.
 
 It works on most distributions, on KDE Plasma, GNOME, Hyprland and other Wayland desktops, and on X11.
 
-The original [Cat cursor](https://www.catcursor.space) by Bitan Paul costs $5 and runs on Windows, Mac and Linux with X11, KDE or GNOME. This free version only exists for desktops it doesn't support, like Hyprland. If the original works on your computer, buy it and support its maker.
+[Cat cursor](https://www.catcursor.space) by Bitan Paul costs $5 and runs on Windows, Mac and Linux with X11, KDE or GNOME. This project is based on [brocketdesign's Cat Cursor](https://github.com/brocketdesign/cat-cursor), which is inspired by Bitan Paul's Cat cursor. This Linux port primarily exists for desktops Bitan Paul's Cat cursor doesn't support, like Hyprland. If your desktop is supported, I encourage you to buy [Bitan Paul's Cat cursor](https://www.catcursor.space) and support its maker.
 
 ## Install
 
