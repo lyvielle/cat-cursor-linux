@@ -1,4 +1,4 @@
-# cat-cursor-linux
+# Cat Cursor for Linux (Hyprland, GNOME, KDE)
 
 A little cat that runs after your mouse pointer. Or a fox. Or a bunny.
 
