@@ -1,6 +1,6 @@
 # Arch Linux, CachyOS, Manjaro, EndeavourOS: makepkg -si
 pkgname=cat-cursor
-pkgver=1.4.0
+pkgver=1.4.1
 pkgrel=1
 pkgdesc="Animated character that chases your mouse pointer"
 arch=('x86_64' 'aarch64')
