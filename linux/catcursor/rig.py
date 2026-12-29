@@ -1,4 +1,4 @@
-"""3D skeleton rig builder — turns Pose + Style into projected SDF primitives & uniforms."""
+"""3D skeleton rig builder: turns Pose + Style into projected SDF primitives & uniforms."""
 
 from __future__ import annotations
 

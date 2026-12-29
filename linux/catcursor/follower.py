@@ -1,4 +1,4 @@
-"""Follower state machine — decides where the character stands and how it reacts to mouse input."""
+"""Follower state machine: decides where the character stands and how it reacts to mouse input."""
 
 from __future__ import annotations
 

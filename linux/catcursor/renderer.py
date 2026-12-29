@@ -1,4 +1,4 @@
-"""Native SDF shader bridge — loads _catshader.so and renders character & spark QImages."""
+"""Native SDF shader bridge: loads _catshader.so and renders character & spark QImages."""
 
 from __future__ import annotations
 

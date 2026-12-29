@@ -180,7 +180,7 @@ class StageWidget(QWidget):
     def _tick(self) -> None:
         h = self.window().windowHandle()
         if not self.isVisible() or self.window().isMinimized() or (h is not None and not h.isExposed()):
-            return  # nobody sees it (another workspace, minimised): 4–5 ms a frame saved
+            return  # nobody sees it (another workspace, minimised): 4 to 5 ms a frame saved
         now = time.monotonic()
         dt = max(0.001, min(0.05, now - self._last_t))
         self._last_t = now
