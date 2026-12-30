@@ -319,6 +319,14 @@ def run_logic_tests() -> bool:
 
     check("copy names don't pile up", _M.copy_name("Fox") == "My Fox" and _M.copy_name("My Fox") == "My Fox")
 
+    from .sounds import Sounds
+
+    acts = (Act.LEFT_PAW, Act.RIGHT_PAW, Act.BOTH_PAWS, Act.ROLL, Act.PURR, Act.FALL, Act.MEOW)
+    names = {a: [Sounds.shared()._name_for(x, a) for x in acts] for a in (Animal.CAT, Animal.DUCK)}
+    check("the duck only makes duck sounds, the cat keeps its own",
+          names[Animal.CAT] == ["tap", "tap2", "tap2", "roll", "purr", "fall", "voice-cat"]
+          and all("duck" in n and (Sounds.shared()._dir / f"{n}.wav").is_file() for n in names[Animal.DUCK]), str(names))
+
     # 7b. Own pointer picture is copied in, replaced cleanly, and survives a restart
     old_env = os.environ.get("CATCURSOR_DIR")
     with tempfile.TemporaryDirectory(prefix="catcursor-pointer-") as td:

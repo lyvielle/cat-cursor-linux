@@ -49,21 +49,13 @@ class Sounds:
             cls._instance = cls()
         return cls._instance
 
-    @staticmethod
-    def _name_for(act: Act, animal: Animal) -> Optional[str]:
-        if act is Act.LEFT_PAW:
-            return "tap"
-        if act in (Act.RIGHT_PAW, Act.BOTH_PAWS):
-            return "tap2"
-        if act is Act.ROLL:
-            return "roll"
-        if act is Act.PURR:
-            return "purr"
-        if act is Act.FALL:
-            return "fall"
+    def _name_for(self, act: Act, animal: Animal) -> Optional[str]:
         if act is Act.MEOW:
             return f"voice-{animal.value}"
-        return None
+        name = {Act.LEFT_PAW: "tap", Act.RIGHT_PAW: "tap2", Act.BOTH_PAWS: "tap2",
+                Act.ROLL: "roll", Act.PURR: "purr", Act.FALL: "fall"}.get(act)
+        own = f"{name}-{animal.value}"  # an animal's own sound wins over the shared one
+        return own if name and (self._dir / f"{own}.wav").is_file() else name
 
     def play(self, act: Act, animal: Animal, volume: float = 0.5) -> None:
         if self._dir is None:
