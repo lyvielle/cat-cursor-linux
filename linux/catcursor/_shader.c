@@ -183,7 +183,7 @@ static inline float hash2(f2 p) {
     return fractf(sinf(p.x * 41.3f + p.y * 289.1f) * 43758.5f);
 }
 
-static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n, float off_x, float off_y, float inv_s, float aa) {
+static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n, const PrepPrim *torso, float off_x, float off_y, float inv_s, float aa) {
     float px = at.x * inv_s + off_x;
     float py = (u->view.y - at.y) * inv_s + off_y;
     float py21 = py * 2.1f;
@@ -195,25 +195,58 @@ static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n
     float wt = 0.0f, nt = 0.0f;
     f3 nrm = { 0.0f, 0.0f, 1.0f };
     int has_shadow = u->p3.x > 1e-4f;
+    int duck = u->p3.z == 5.0f;
 
     for (int i = 0; i < n; i++) {
         const PrepPrim *q = &pr[i];
-        float d = fast_cone(px, py, q);
+        int face = q->k < 0.0f;
+        float d = face ? 1e3f : fast_cone(px, py, q);
         D = smin(D, d, q->k);
         float t = clampf(((px - q->ax) * q->bax + (py - q->ay) * q->bay) * q->inv_ba2, 0.0f, 1.0f);
-        float r = mixf(q->ra, q->rb, t);
         float z = mixf(q->az, q->bz, t);
         int part = q->part;
-        if (d < nearest) { nearest = d; near_i = i; nt = t; }
+        float dn = part >= 13 ? d + 3.0f : d; /* where parts melt together, the coat fills the gap, not the bill or cap */
+        if (dn < nearest) { nearest = dn; near_i = i; nt = t; }
         if (d < 0.0f) {
-            float ox = px - (q->ax + q->bax * t);
-            float oy = py - (q->ay + q->bay * t);
-            float h = sqrtf(fmaxf(r * r - (ox * ox + oy * oy), 0.0f));
-            float zz = z + h;
-            if (zz > best) {
-                best = zz; win = i; wt = t;
-                float invr = r > 1e-5f ? 1.0f / r : 1.0f;
-                nrm = (f3){ ox * invr, oy * invr, h * invr };
+            /* The duck is short and round, so its parts are also seen end on. Which ball between a and b is in front
+               there: the exact one, or one of the ends. The others keep the nearest point of the middle line. */
+            float front = t;
+            if (duck) {
+                float ox = px - q->ax, oy = py - q->ay, dr = q->rb - q->ra, dz = q->bz - q->az;
+                float A = dr * dr - (q->bax * q->bax + q->bay * q->bay), B = q->ra * dr + ox * q->bax + oy * q->bay;
+                float disc = B * B - A * (q->ra * q->ra - (ox * ox + oy * oy));
+                if (A < -1e-3f && disc > 0.0f) front = clampf((-dz * sqrtf(disc / (dz * dz - A)) - B) / A, 0.0f, 1.0f);
+            }
+            for (int e = 0; e < (duck ? 3 : 1); e++) {
+                float te = e == 0 ? front : (float)(e - 1), r = mixf(q->ra, q->rb, te);
+                float ox = px - (q->ax + q->bax * te);
+                float oy = py - (q->ay + q->bay * te);
+                float h = sqrtf(fmaxf(r * r - (ox * ox + oy * oy), 0.0f));
+                float zz = mixf(q->az, q->bz, te) + h;
+                if (duck && h <= 0.0f) continue;
+                if (part == 14 && ox * u->headU.x + oy * u->headU.y + h * u->headU.z < -0.1f * r) continue; /* the cap ends here */
+                if (zz > best) {
+                    best = zz; win = i; wt = te;
+                    float invr = r > 1e-5f ? 1.0f / r : 1.0f;
+                    nrm = (f3){ ox * invr, oy * invr, h * invr };
+                }
+            }
+        }
+        if (face) { /* flat: a to b is its middle, the radius half its width, up goes across */
+            float ox = px - q->ax, oy = py - q->ay, baz = q->bz - q->az;
+            float det = q->bax * q->upy - q->bay * q->upx;
+            if (fabsf(det) > 1e-3f) {
+                float ft = (ox * q->upy - oy * q->upx) / det, across = (q->bax * oy - q->bay * ox) / det;
+                float zz = q->az + ft * baz + across * q->upz;
+                if (fabsf(ft - 0.5f) <= 0.51f && fabsf(across) <= mixf(q->ra, q->rb, ft)) { /* a little longer: no gap to the next */
+                    D = -1e3f;
+                    if (zz > best) {
+                        best = zz; win = i; wt = ft;
+                        f3 c = { q->bay * q->upz - baz * q->upy, baz * q->upx - q->bax * q->upz, det };
+                        float inv = (det < 0.0f ? -1.0f : 1.0f) / sqrtf(dot3(c, c));
+                        nrm = (f3){ c.x * inv, c.y * inv, c.z * inv };
+                    }
+                }
             }
         }
         if (part == 2) { if (d < dh) { dh = d; headZ = z; } }
@@ -254,6 +287,8 @@ static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n
     float hh = 1.0f - (hq.x * hq.x + hq.y * hq.y);
     f3 hv = { hq.x, hq.y, sqrtf(fmaxf(hh, 0.0f)) };
     float f = dot3(hv, vF), l = dot3(hv, vL), uu = dot3(hv, vU);
+    int cap = u->p3.w == 2.0f;
+    float eyeU = duck ? 0.20f : 0.03f;
     int isHead = (part == 2 || part == 12);
 
     f3 col = { u->fur.x, u->fur.y, u->fur.z };
@@ -264,9 +299,58 @@ static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n
     f3 pupil = { u->pupil.x, u->pupil.y, u->pupil.z };
     f3 lineC = { u->lineC.x, u->lineC.y, u->lineC.z };
     float m = 0.0f;
+    f3 A = { px - w->ax, py - w->ay, (best < -9e3f ? mixf(w->az, w->bz, wt) : best) - w->az }, B = { 0.0f, 0.0f, 0.0f };
+    f3 v = { w->bax, w->bay, w->bz - w->az };
+    if (duck) { /* where on the part (T) and on the body (B: forward, left, up from the hip) this spot is in 3D */
+        f3 bF = { torso->bax, torso->bay, torso->bz - torso->az }, bU = { torso->upx, torso->upy, torso->upz };
+        float inv = 1.0f / sqrtf(dot3(bF, bF));
+        bF = (f3){ bF.x * inv, bF.y * inv, bF.z * inv };
+        f3 bL = { bU.y * bF.z - bU.z * bF.y, bU.z * bF.x - bU.x * bF.z, bU.x * bF.y - bU.y * bF.x };
+        f3 q = { px - torso->ax, py - torso->ay, A.z + w->az - torso->az };
+        T = mixf(w->t0, w->t1, clampf(dot3(A, v) / fmaxf(dot3(v, v), 1e-3f), 0.0f, 1.0f));
+        B = (f3){ dot3(q, bF), dot3(q, bL), dot3(q, bU) };
+    }
 
     if (part <= 9 || part == 12) {
-        if (pat == 1) {
+        if (duck && (part != 2 || pat == 5)) {
+            int trunk = part <= 2, wing = part == 3 || part == 4;
+            if (pat == 1) { /* bars fan out across the back and neck and fade towards the breast */
+                f2 fan = { B.x + 6.0f, B.z - 24.0f };
+                float b = fabsf(fractf(trunk ? atan2f(fan.y, fan.x) * 2.4f : T * 5.0f + 0.1f) - 0.5f) * 2.0f;
+                float wide = trunk ? mixf(1.02f, 0.55f, clampf((36.0f - len2(fan)) / 18.0f, 0.0f, 1.0f)) : T < 0.2f ? 2.0f : 0.62f;
+                m = part == 9 ? smoothstep(0.20f, 0.26f, T) : smoothstep(0.0f, 0.12f, b - wide);
+            } else if (pat == 2) { /* breast and wing tips */
+                if (trunk)
+                    m = smoothstep(-0.6f, 0.6f, mixf(12.0f, 4.5f, smoothstep(0.0f, 22.0f, B.z)) - fabsf(B.y))
+                      * smoothstep(-1.0f, 1.0f, B.x - 18.0f);
+                else if (wing)
+                    m = smoothstep(0.78f, 0.82f, T);
+            } else if (pat == 3) {
+                f3 wob = { B.x + 1.5f * sinf(B.y * 0.45f), B.y + 1.5f * sinf(B.z * 0.45f), B.z + 1.5f * sinf(B.x * 0.45f) };
+                f3 c1 = { wob.x - 26.0f, wob.y - 11.0f, wob.z - 4.0f }, c2 = { wob.x + 4.0f, wob.y + 7.0f, wob.z - 12.0f };
+                f3 c3 = { wob.x - 17.0f, wob.y + 7.0f, wob.z - 32.0f };
+                if (!wing)
+                    m = smoothstep(-0.5f, 0.5f, fmaxf(fmaxf(12.0f - sqrtf(dot3(c1, c1)), 13.0f - sqrtf(dot3(c2, c2))),
+                                                      9.0f - sqrtf(dot3(c3, c3))));
+                if (part == 9 || (wing && B.y > 0.0f)) m = fmaxf(m, smoothstep(0.44f, 0.48f, T));
+            } else if (pat == 4) {
+                m = part == 9 ? smoothstep(0.05f, 0.5f, T) : wing ? smoothstep(0.45f, 1.0f, T) : 0.0f;
+            } else if (pat == 5) {
+                f3 g = { B.x / 6.5f + 20.0f, B.y / 6.5f + 20.0f, B.z / 6.5f + 20.0f };
+                if (part == 2) g = (f3){ f * 2.2f + 7.0f, l * 2.2f + 7.0f, uu * 2.2f + 7.0f };
+                if (!trunk) {
+                    f3 up = { w->upx, w->upy, w->upz };
+                    g = (f3){ dot3(A, v) / sqrtf(fmaxf(dot3(v, v), 1e-6f)) / 6.5f + 20.3f, dot3(A, up) / 6.5f + 20.3f, 20.3f };
+                }
+                f3 c = { floorf(g.x), floorf(g.y), floorf(g.z) };
+                float r = hash2((f2){ fmodf(c.x + c.z * 11.0f, 48.0f), fmodf(c.y + c.z * 5.0f, 16.0f) }), k = 0.5f + (r - 0.5f) * 0.3f;
+                f3 o = { g.x - c.x - k, g.y - c.y - k, g.z - c.z - k };
+                m = r > 0.35f ? 1.0f - smoothstep(0.27f, 0.35f, sqrtf(dot3(o, o))) : 0.0f;
+                if (part == 2 && f > 0.2f && uu < 0.55f) m = 0.0f; /* not on the face */
+            } else if (pat >= 6) {
+                m = part == 9 ? 1.0f - smoothstep(0.40f, 0.44f, T) : part == 1 && pat == 6 ? 1.0f - smoothstep(27.0f, 28.0f, B.z) : 1.0f;
+            }
+        } else if (pat == 1) {
             float wv = 0.04f * sinf(dorsal * 5.0f);
             if (part == 0 || part == 1) {
                 float b = fabsf(fractf((T + (part == 1 ? 0.1f : 0.0f) + wv) * 3.4f) - 0.5f) * 2.0f;
@@ -326,7 +410,7 @@ static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n
             if (part == 2 && hh > 0.0f && f > 0.0f) {
                 float se = aa * inv_hw;
                 if (pat == 6) {
-                    float d1 = fabsf(uu - 0.03f) - 0.27f + 0.10f * fabsf(l) - 0.05f * smoothstep(0.12f, 0.0f, fabsf(l));
+                    float d1 = fabsf(uu - eyeU) - 0.27f + 0.10f * fabsf(l) - 0.05f * smoothstep(0.12f, 0.0f, fabsf(l));
                     float d2 = fabsf(l) - 0.93f;
                     m = cover(d1 > d2 ? d1 : d2, se * 1.5f);
                 } else {
@@ -336,17 +420,19 @@ static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n
                 m = 1.0f;
             }
             if (part == 2 && pat == 6 && hh > 0.0f && f <= 0.0f) {
-                m = 1.0f - smoothstep(0.08f, 0.12f, fabsf(uu - 0.03f));
+                m = 1.0f - smoothstep(0.08f, 0.12f, fabsf(uu - eyeU));
             }
             if (part == 8 && pat == 7) m = 1.0f;
+            if (duck && part == 2 && pat == 6) /* no ears for its mask to end at: it narrows to a band */
+                m = cover(fabsf(uu - eyeU) - mixf(0.09f, 0.26f, smoothstep(-0.1f, 0.5f, f)), aa * inv_hw * 1.5f);
         }
 
         col = mix3(col, fur2, clampf(m, 0.0f, 1.0f));
         if (pat >= 6) {
-            float ac = part == 7 ? 1.0f : ((part == 4 || part == 6) ? smoothstep(0.70f, 0.74f, T) : (part == 0 ? 1.0f - smoothstep(0.055f, 0.075f, fabsf(T - 0.30f)) : 0.0f));
+            float ac = part == 7 ? 1.0f : ((part == 4 || part == 6) ? smoothstep(0.70f, 0.74f, T) : (part == 0 ? (duck ? 1.0f - smoothstep(1.3f, 1.7f, fabsf(B.z + 8.0f)) : 1.0f - smoothstep(0.055f, 0.075f, fabsf(T - 0.30f))) : 0.0f));
             col = mix3(col, acc, ac);
         }
-        if (u->p3.z == 1.0f && part == 7 && pat < 6) col = inner;
+        if ((u->p3.z == 1.0f || duck) && part == 7 && pat < 6) col = inner;
         if (u->p3.z == 3.0f && part == 12) col = fur2;
         if (part == 8 && u->p3.z != 4.0f) {
             float de = w->side > 0.0f ? dEar : dEar2;
@@ -364,6 +450,26 @@ static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n
             float k = mixf(0.9f, 1.0f, clampf(nrm.y + 0.8f, 0.0f, 1.0f));
             col = (f3){ 0.985f * k, 0.98f * k, 0.96f * k };
         }
+    } else if (part == 13) { /* bill and legs */
+        float k = mixf(0.84f, 1.0f, clampf(nrm.y + 0.7f, 0.0f, 1.0f)) * (w->side < 0.0f ? 0.88f : 1.0f);
+        col = w->side > 1.0f ? (f3){ 0.66f, 0.13f, 0.18f } : (f3){ inner.x * k, inner.y * k, inner.z * k };
+    } else if (part == 14) { /* cap: panels, an opening with a strap (it is worn backwards) and the edge */
+        float ox = px - w->ax, oy = py - w->ay, inv_r = 1.0f / w->ra;
+        f3 b = { ox * inv_r, oy * inv_r, sqrtf(fmaxf(w->ra * w->ra - (ox * ox + oy * oy), 0.0f)) * inv_r };
+        float bf = dot3(b, vF), bl = dot3(b, vL), bu = dot3(b, vU), ba = aa * inv_r;
+        float c = bf / fmaxf(len2((f2){ bf, bl }), 1e-3f);
+        col = mix3((f3){ 0.985f, 0.98f, 0.96f }, acc, 1.0f - smoothstep(-0.08f, 0.08f, (4.0f * c * c - 3.0f) * c));
+        if (bf > 0.0f) {
+            col = mix3(col, acc, cover(fmaxf(fabsf(bl) - 0.36f, bu - 0.2f), ba));
+            col = mix3(col, (f3){ 0.11f, 0.09f, 0.08f },
+                       cover(fmaxf((len2((f2){ bl / 0.36f, (bu - 0.2f) / 0.36f }) - 1.0f) * 0.36f, 0.2f - bu), ba));
+        }
+        col = mix3(col, (f3){ u->headF.w, u->headL.w, u->headU.w }, cover(bu - 0.09f, ba));
+        float k = mixf(0.86f, 1.0f, clampf(b.y + 0.7f, 0.0f, 1.0f));
+        col = (f3){ col.x * k, col.y * k, col.z * k };
+    } else if (part == 15) {
+        float k = mixf(0.82f, 1.0f, clampf(nrm.y + 0.7f, 0.0f, 1.0f));
+        col = (f3){ u->headF.w * k, u->headL.w * k, u->headU.w * k };
     }
 
     float gt = smoothstep(-3.0f, -0.6f, (py - u->headC.y) * inv_hw);
@@ -386,7 +492,7 @@ static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n
 
     if (isHead && hh > 0.0f && f > 0.0f) {
         float es = 0.245f * u->p2.w, ex = 0.43f;
-        f2 e = { (fabsf(l) - ex) / es, (uu - 0.03f) / es };
+        f2 e = { (fabsf(l) - ex) / es, (uu - eyeU) / es };
         float fw = fmaxf(aa * inv_hw / es * 1.1f / fmaxf(0.3f, fabsf(f)), 0.02f);
         if (fabsf(l) < 1.0f) {
             int mode = (int)u->p1.z;
@@ -426,18 +532,19 @@ static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n
             float tooth = fmaxf(fabsf(fabsf(l) - 0.09f) - 0.035f * clampf((g.y + 0.02f) / (0.12f * k), 0.0f, 1.0f), -g.y - 0.02f);
             col = mix3(col, (f3){ 1.0f, 1.0f, 1.0f }, cover(fmaxf(tooth, mth), fa) * stepf(0.4f, k));
         }
-        if (u->p2.y >= 0.0f) {
-            f2 g = { l, uu - 0.52f };
-            float r = len2(g);
-            float a = atan2f(g.x, g.y) / 6.28318f;
-            float cell = floorf(a * 8.0f + 0.5f);
-            float ca = cell / 8.0f * 6.28318f;
-            f2 c = { sinf(ca) * 0.155f, cosf(ca) * 0.155f };
-            float on = fractf(cell / 8.0f - u->p2.y);
-            float lum_s = (u->fur.x + u->fur.y + u->fur.z) * 0.33f > 0.5f ? 0.1f : 1.0f;
-            f3 sc = { lum_s, lum_s, lum_s };
-            col = mix3(col, sc, cover(len2((f2){ g.x - c.x, g.y - c.y }) - 0.036f, fa) * mixf(0.15f, 1.0f, on * on) * stepf(r, 0.3f));
-        }
+    }
+    if (u->p2.y >= 0.0f && (part == 14 || (isHead && !cap)) && hh > 0.0f && f > 0.0f) { /* spinner on the forehead, or in the cap's opening */
+        float fa = aa * inv_hw * 1.2f;
+        f2 g = { l, uu - (cap ? 0.80f : 0.52f) };
+        float r = len2(g);
+        float a = atan2f(g.x, g.y) / 6.28318f;
+        float cell = floorf(a * 8.0f + 0.5f);
+        float ca = cell / 8.0f * 6.28318f;
+        f2 c = { sinf(ca) * 0.155f, cosf(ca) * 0.155f };
+        float on = fractf(cell / 8.0f - u->p2.y);
+        float lum_s = !cap && (u->fur.x + u->fur.y + u->fur.z) * 0.33f > 0.5f ? 0.1f : 1.0f;
+        f3 sc = { lum_s, lum_s, lum_s };
+        col = mix3(col, sc, cover(len2((f2){ g.x - c.x, g.y - c.y }) - 0.036f, fa) * mixf(0.15f, 1.0f, on * on) * stepf(r, 0.3f));
     }
 
     if ((u->p2.z > 0.0f || u->p3.z == 1.0f || u->p3.z == 4.0f) && isHead && vF.z > -0.25f) {
@@ -497,7 +604,7 @@ static int tile_prims(const PrepPrim *pr, int n, float cx, float cy, float r, fl
         const PrepPrim *q = &pr[i];
         float seg = seg_dist(cx, cy, q->ax, q->ay, q->bx, q->by);
         lb[i] = seg - r - fmaxf(q->ra, q->rb);
-        ub[i] = seg + r - fminf(q->ra, q->rb);
+        ub[i] = q->k < 0.0f ? 1e9f : seg + r - fminf(q->ra, q->rb);  /* a face only covers part of its cone */
         if (has_shadow) {
             float sseg = seg_dist(cx, cy * 2.1f, q->sax, q->say, q->sbx, q->sby);
             lbs[i] = sseg - rs - fmaxf(q->sra, q->srb);
@@ -658,10 +765,10 @@ void render_character(
             int has_y1 = (y + 1 < y1);
             for (int x = tx; x < tx1; x += 2) {
                 int has_x1 = (x + 1 < x1);
-                f4 c00 = shade_pixel((f2){ x + 0.5f, y + 0.5f }, &u, tp, tn, off_x, off_y, inv_s, aa);
-                f4 c10 = has_x1 ? shade_pixel((f2){ x + 1.5f, y + 0.5f }, &u, tp, tn, off_x, off_y, inv_s, aa) : c00;
-                f4 c01 = has_y1 ? shade_pixel((f2){ x + 0.5f, y + 1.5f }, &u, tp, tn, off_x, off_y, inv_s, aa) : c00;
-                f4 c11 = (has_x1 && has_y1) ? shade_pixel((f2){ x + 1.5f, y + 1.5f }, &u, tp, tn, off_x, off_y, inv_s, aa) : c00;
+                f4 c00 = shade_pixel((f2){ x + 0.5f, y + 0.5f }, &u, tp, tn, &prep[0], off_x, off_y, inv_s, aa);
+                f4 c10 = has_x1 ? shade_pixel((f2){ x + 1.5f, y + 0.5f }, &u, tp, tn, &prep[0], off_x, off_y, inv_s, aa) : c00;
+                f4 c01 = has_y1 ? shade_pixel((f2){ x + 0.5f, y + 1.5f }, &u, tp, tn, &prep[0], off_x, off_y, inv_s, aa) : c00;
+                f4 c11 = (has_x1 && has_y1) ? shade_pixel((f2){ x + 1.5f, y + 1.5f }, &u, tp, tn, &prep[0], off_x, off_y, inv_s, aa) : c00;
 
                 float er = fabsf(c10.x - c00.x) + fabsf(c01.x - c00.x);
                 float eg = fabsf(c10.y - c00.y) + fabsf(c01.y - c00.y);
@@ -675,10 +782,10 @@ void render_character(
                         if (!valid[q]) continue;
                         float px = coords[q][0] + 0.5f;
                         float py = coords[q][1] + 0.5f;
-                        f4 s0 = shade_pixel((f2){ px - 0.125f, py - 0.375f }, &u, tp, tn, off_x, off_y, inv_s, aa);
-                        f4 s1 = shade_pixel((f2){ px + 0.375f, py - 0.125f }, &u, tp, tn, off_x, off_y, inv_s, aa);
-                        f4 s2 = shade_pixel((f2){ px - 0.375f, py + 0.125f }, &u, tp, tn, off_x, off_y, inv_s, aa);
-                        f4 s3 = shade_pixel((f2){ px + 0.125f, py + 0.375f }, &u, tp, tn, off_x, off_y, inv_s, aa);
+                        f4 s0 = shade_pixel((f2){ px - 0.125f, py - 0.375f }, &u, tp, tn, &prep[0], off_x, off_y, inv_s, aa);
+                        f4 s1 = shade_pixel((f2){ px + 0.375f, py - 0.125f }, &u, tp, tn, &prep[0], off_x, off_y, inv_s, aa);
+                        f4 s2 = shade_pixel((f2){ px - 0.375f, py + 0.125f }, &u, tp, tn, &prep[0], off_x, off_y, inv_s, aa);
+                        f4 s3 = shade_pixel((f2){ px + 0.125f, py + 0.375f }, &u, tp, tn, &prep[0], off_x, off_y, inv_s, aa);
                         f4 avg = { (s0.x + s1.x + s2.x + s3.x) * 0.25f,
                                    (s0.y + s1.y + s2.y + s3.y) * 0.25f,
                                    (s0.z + s1.z + s2.z + s3.z) * 0.25f,

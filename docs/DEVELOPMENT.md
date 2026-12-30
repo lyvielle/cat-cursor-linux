@@ -20,7 +20,7 @@ The GL shaders draw the character, shadows and superhero particles into reusable
 
 | File | What's in it |
 |---|---|
-| `linux/catcursor/pose.py` | The moves |
+| `linux/catcursor/pose.py`, `duck.py` | The moves, with the duck's own |
 | `linux/catcursor/rig.py` | The bones |
 | `linux/catcursor/renderer.py`, `gpu.py`, `shaders/`, `_shader.c` | Renderer selection, OpenGL shaders and the CPU fallback |
 | `linux/catcursor/follower.py` | Reactions to the mouse |

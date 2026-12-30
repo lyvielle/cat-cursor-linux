@@ -22,11 +22,12 @@ def renderer(mode):
         return Renderer()
 
 
-def rig(style, act=Act.RUN, shadow=1):
+def rig(style, act=Act.RUN, shadow=1, heading=-2.1):
     a = Animator()
+    a.animal = style.animal
     a.play(act)
     a.seek(.32)
-    return build_rig(a.pose, style, -2.1, a.eyes, .32 if act is Act.LOADING else -1,
+    return build_rig(a.pose, style, heading, a.eyes, .32 if act is Act.LOADING else -1,
                      a.time, shadow=shadow, wind=a.wind)
 
 
@@ -65,8 +66,16 @@ class HardwareTests(unittest.TestCase):
             for scale in (.6, 1, 1.5):
                 with self.subTest(style=style.name, scale=scale):
                     self.compare("render_character", rig(style), round(240 * scale), round(220 * scale), scale)
-        for act in (Act.LOADING, Act.FALL, Act.MEOW):
-            self.compare("render_character", rig(BUILTINS[1], act, 0), 137, 131, 1.2, 60.5, 50.25)
+        duck = next(s for s in BUILTINS if s.animal is Animal.DUCK)  # its bill opens, its cap shows the spinner
+        for style in (BUILTINS[1], duck):
+            for act in (Act.LOADING, Act.FALL, Act.MEOW):
+                self.compare("render_character", rig(style, act, 0), 137, 131, 1.2, 60.5, 50.25)
+        for pattern in Pattern:  # the duck's markings are painted in 3D, unlike everybody else's
+            coat = duck.copy()
+            coat.pattern, coat.fur2 = pattern, "7A5A3A"
+            for heading in (-2.3, .3, 1.5):
+                with self.subTest(pattern=pattern.name, heading=heading):
+                    self.compare("render_character", rig(coat, Act.IDLE, 1, heading), 240, 220, 1)
 
     def test_powers(self):
         random.seed(31)

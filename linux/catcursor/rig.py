@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from .duck import HEAD_SIZE, POINTER
 from .maths import PI, TAU, V2, V3, clamp01, hex_to_rgba, v3_cross, v3_mix, v3_norm
 from .pose import EyeMode, Pose
 from .style import Accessory, Animal, Style
@@ -30,6 +31,9 @@ PART_TAIL = 9.0
 PART_ACC = 10.0
 PART_WHITE = 11.0
 PART_MUZZLE = 12.0
+PART_BILL = 13.0  # a duck's bill and legs; side -1: lower half, 2: inside of the mouth
+PART_CAP = 14.0
+PART_BRIM = 15.0
 
 
 def project_ground(x: float, y: float) -> V2:
@@ -146,6 +150,20 @@ def build_rig(
         ))
         out.prim_count += 1
 
+    def sheet(rows: list[tuple[float, float, float, float]], part: float, side: float = 0.0) -> None:
+        """A flat shape on the head with round edges: tubes along its outline, a smooth face over them.
+        rows: how far forward, half its width, how high, half its thickness."""
+        for (f0, w0, u0, r0), (f1, w1, u1, r1) in zip(rows, rows[1:]):
+            for e in (1.0, -1.0):
+                add(H(f0, e * w0, u0), r0 * hs, H(f1, e * w1, u1), r1 * hs, part, 0.0, U, side=side)
+            n = v3_norm(F * (u0 - u1) + U * (f1 - f0))
+            if view_dir(n).z < 0.0:
+                n = n * -1.0
+            # The shaders know a face by its negative k: radius is half the width, up goes across
+            add(H(f0, 0.0, u0) + n * (r0 * hs), w0 * hs, H(f1, 0.0, u1) + n * (r1 * hs), w1 * hs, part, -1.0, L, side=side)
+        f, w, u, r = rows[-1]
+        add(H(f, w, u), r * hs, H(f, -w, u), r * hs, part, 0.0, U, side=side)
+
     # Torso
     hip = pose.hip
     chest = pose.chest
@@ -168,7 +186,8 @@ def build_rig(
     U0 = v3_cross(F, L0)
     L = L0 * cr2 + U0 * sr
     U = U0 * cr2 - L0 * sr
-    hs = s.head * 1.1
+    duck = s.animal is Animal.DUCK
+    hs = s.head * (HEAD_SIZE if duck else 1.1)
 
     def H(f: float, l: float, u: float) -> V3:
         return V3(
@@ -177,8 +196,14 @@ def build_rig(
             head.z + (F.z * f + L.z * l + U.z * u) * hs,
         )
 
-    neck_end = v3_mix(chest, head, 0.6)
-    add(chest, cr * 0.92, neck_end, 13.0 * hs, PART_NECK, 9.0, dorsal)
+    if duck:  # a long neck in two parts
+        neck = chest + v3_norm(head - chest) * 10.0 + V3(3.0, 0.0, 0.0)
+        neck_end = v3_mix(neck, head, 0.47)
+        add(neck, 12.0, neck_end, 7.6, PART_NECK, 9.0, dorsal)
+        add(neck_end, 7.6, H(-1.0, 0.0, -5.0), 9.5, PART_NECK, 6.0, dorsal)
+    else:
+        neck_end = v3_mix(chest, head, 0.6)
+        add(chest, cr * 0.92, neck_end, 13.0 * hs, PART_NECK, 9.0, dorsal)
     R = 19.0 * hs
     add(H(-1.5, 0.0, 2.0), 18.0 * hs, H(3.0, 0.0, -3.0), 16.0 * hs, PART_HEAD, 8.0, U)
     if s.animal in (Animal.FOX, Animal.DOG):
@@ -188,13 +213,19 @@ def build_rig(
             (3.2 if s.animal is Animal.FOX else 7.0) * hs,
             PART_MUZZLE, 5.0, U,
         )
+    elif duck:
+        o = pose.mouth
+        if o > 0.03:
+            sheet([(9.0, 4.0, -7.5, 3.4), (24.0, 3.6, -9.0 - 5.0 * o, 2.0)], PART_BILL, 2.0)
+        sheet([(9.0, 2.8, -9.5, 4.2), (26.5 - 5.0 * o, 3.0, -11.0 - 14.0 * o, 2.5)], PART_BILL, -1.0)
+        sheet([(9.0, 3.0, -4.0, 5.2), (22.0, 4.8, -6.2 + o, 3.7), (31.0, 3.0, -7.7 + 2.0 * o, 2.9)], PART_BILL)
     elif s.animal is Animal.BEAR:
         add(H(8.0, 0.0, -6.0), 9.0 * hs, H(15.0, 0.0, -6.0), 7.0 * hs, PART_MUZZLE, 3.0, U)
 
     # Ears
     e = s.ears
     back = pose.ear_back
-    for side in (1.0, -1.0):
+    for side in () if duck else (1.0, -1.0):
         if s.animal is Animal.BUNNY:
             flop = 0.12 + back * 0.7
             mid = H(-3.0 - 18.0 * flop, side * 9.0, 12.0 + 22.0 * e)
@@ -224,17 +255,52 @@ def build_rig(
         add(paw, 6.2, foot, 6.0, PART_PAW, 2.0)
         out.bones.append([flat(root), flat(knee), flat(paw), flat(foot)])
 
-    leg(chest + V3(0.0, 6.0, -3.0), pose.fl, True)
-    leg(chest + V3(0.0, -6.0, -3.0), pose.fr, True)
-    leg(hip + V3(-1.0, 7.0, -3.0), pose.hl, False)
-    leg(hip + V3(-1.0, -7.0, -3.0), pose.hr, False)
+    def wing(tip: V3, side: float) -> None:
+        root = chest + V3(-2.0, side * cr * 0.7, 4.0)
+        mid = v3_mix(root, tip, 0.47) + V3(0.0, side * 1.5, 0.0)
+        out_v = v3_norm(tip - mid)
+        fan = v3_norm(v3_cross(out_v, V3(0.0, 1.0, 0.0)) + V3(0.0, 0.0, -0.001))
+        size = math.sqrt((tip.x - mid.x) ** 2 + (tip.y - mid.y) ** 2 + (tip.z - mid.z) ** 2)
+        add(root, 7.5, mid, 8.0, PART_FORELEG, 6.0, up_z, 0.0, 0.5)
+        for at, spread, reach, r in ((-2.0, -6.0, 1.05, 6.5), (0.0, 0.5, 1.0, 7.0), (3.0, 6.5, 0.68, 6.5)):  # feathers
+            add(mid + fan * at, r, mid + out_v * (size * reach) + fan * spread, 3.0, PART_FORELOW, 3.0, up_z, 0.5, 1.0)
+        out.bones.append([flat(root), flat(mid), flat(tip)])
+
+    def duck_leg(foot: V3, side: float) -> None:
+        root = v3_mix(hip, chest, 0.5) + V3(0.0, side * 7.0, -12.0)
+        ankle = foot + V3(-1.0, 0.0, 1.5)
+        add(root, 3.4, ankle, 2.7, PART_BILL, 2.0)
+        for y in (0.0, -4.6, 4.6):  # toes; the web between them comes from melting them together
+            add(foot + V3(-2.5, 0.0, 0.0), 2.6, foot + V3(11.0 - abs(y) * 0.4, y, -0.5), 2.1, PART_PAW, 3.0)
+        out.bones.append([flat(root), flat(ankle), flat(foot + V3(11.0, 0.0, 0.0))])
+
+    if duck:
+        wing(pose.fl, 1.0)
+        wing(pose.fr, -1.0)
+        duck_leg(pose.hl, 1.0)
+        duck_leg(pose.hr, -1.0)
+    else:
+        leg(chest + V3(0.0, 6.0, -3.0), pose.fl, True)
+        leg(chest + V3(0.0, -6.0, -3.0), pose.fr, True)
+        leg(hip + V3(-1.0, 7.0, -3.0), pose.hl, False)
+        leg(hip + V3(-1.0, -7.0, -3.0), pose.hr, False)
 
     # Tail
     tp = hip + pose.tail_base
     el = pose.tail_up
     sd = pose.tail_side
     tail_bones = [flat(hip), flat(tp)]
-    if s.animal in (Animal.BUNNY, Animal.BEAR):
+    if duck:
+        def aft(d: float, turn: float) -> V3:
+            return V3(-math.cos(el + turn) * math.cos(sd), math.cos(el + turn) * math.sin(sd), math.sin(el + turn)) * (d * s.tail)
+
+        tp = hip + V3(-5.0, 0.0, 3.0)
+        add(tp, 11.0, tp + aft(18.0, 0.0), 4.5, PART_TAIL, 7.0, up_z, 0.0, 0.6)
+        for side in (1.0, -1.0):
+            tip = tp + aft(26.0, 0.12) + V3(0.0, side * 5.0, 0.0)
+            add(tp + aft(12.0, 0.0) + V3(0.0, side * 4.0, 0.0), 4.5, tip, 2.4, PART_TAIL, 3.0, up_z, 0.6, 1.0)
+        tail_bones.append(flat(tp + aft(26.0, 0.12)))
+    elif s.animal in (Animal.BUNNY, Animal.BEAR):
         n_pos = hip + V3(-hr * 0.95, 0.0, 4.0)
         add(n_pos, 7.0 * s.tail, n_pos + V3(-1.0, 0.0, 1.0), 7.0 * s.tail, PART_WHITE if s.animal is Animal.BUNNY else PART_TAIL, 1.0)
     else:
@@ -260,11 +326,12 @@ def build_rig(
             sd += (pose.tail_side_curl + pose.tail_wave * math.sin(time * 3.2 - u * 3.4)) * share
 
     # Accessories
+    neck_r = 9.6 if duck else 12.6 * max(s.chub, hs)
     if s.accessory in (Accessory.COLLAR, Accessory.BOW):
-        n_pos = v3_mix(chest, head, 0.42)
+        n_pos = v3_mix(chest, head, 0.56 if duck else 0.42)
         f_dir = v3_norm(head - chest)
         fw = v3_norm(V3(f_dir.z, 0.0, -f_dir.x) + V3(0.001, 0.0, 0.0))
-        r_acc = 12.6 * max(s.chub, hs)
+        r_acc = neck_r
         prev = n_pos + fw * (r_acc * 0.9)
         for i in range(1, 11):
             a = i / 10.0 * TAU
@@ -297,8 +364,8 @@ def build_rig(
             add(c, 6.0, d, 5.0, PART_ACC, 3.0)
         f_dir = v3_norm(head - chest)
         fw = v3_norm(V3(f_dir.z, 0.0, -f_dir.x) + V3(0.001, 0.0, 0.0))
-        r_acc = 12.4 * max(s.chub, hs)
-        o_pos = v3_mix(chest, head, 0.4)
+        r_acc = neck_r if duck else 12.4 * max(s.chub, hs)
+        o_pos = v3_mix(chest, head, 0.5 if duck else 0.4)
         prev = o_pos + fw * (r_acc * 0.9)
         for i in range(1, 11):
             g = i / 10.0 * TAU
@@ -316,6 +383,11 @@ def build_rig(
         add(H(0.0, 0.0, 17.0), 11.5, H(-5.0, 4.0, 33.0), 5.5, PART_ACC, 0.0)
         add(H(-5.0, 4.0, 33.0), 5.5, H(-12.0, 14.0 + tilt, 34.0), 2.6, PART_ACC, 1.0)
         add(H(-13.0, 18.0 + tilt, 30.0), 4.8, H(-13.0, 18.0 + tilt, 30.1), 4.8, PART_WHITE, 0.0)
+    elif s.accessory is Accessory.CAP:  # worn backwards
+        sheet([(-12.0, 10.5, 9.8, 1.9), (-25.0, 11.2, 6.5, 1.9), (-32.0, 8.6, 4.8, 1.9), (-35.5, 4.5, 3.9, 1.9)], PART_BRIM)
+        # A ball a little above the head's own. The shaders cut it off below the band
+        add(H(-2.5, 0.0, 10.0), 17.0 * hs, H(-2.5, 0.0, 10.0), 17.0 * hs, PART_CAP, 0.0)
+        add(H(-2.5, 0.0, 27.0), 2.4 * hs, H(-2.5, 0.0, 27.5), 2.2 * hs, PART_ACC, 0.0)
 
     # Uniforms
     hc = proj(world(H(1.2, 0.0, 0.0)))
@@ -329,19 +401,20 @@ def build_rig(
     outlineC = _rgba(s.outline)
     innerC = _rgba(s.inner)
     accC = _rgba(s.accessory_color)
+    trimC = _rgba(s.accent)
     lum = furC[0] * 0.3 + furC[1] * 0.59 + furC[2] * 0.11
     if lum < 0.25:
         lineC = (furC[0] + (1.0 - furC[0]) * 0.26, furC[1] + (1.0 - furC[1]) * 0.26, furC[2] + (1.0 - furC[2]) * 0.26, 1.0)
     else:
         lineC = (furC[0] * 0.72, furC[1] * 0.72, furC[2] * 0.72, 1.0)
 
-    collar_bell = 1.0 if s.accessory is Accessory.COLLAR else 0.0
+    wears = {Accessory.COLLAR: 1.0, Accessory.CAP: 2.0}.get(s.accessory, 0.0)
     out.uniforms = [
         1.0, CANVAS_H, float(out.prim_count), time,                      # view
         hc.x, hc.y, hc.z, R,                                             # headC
-        vF.x, vF.y, vF.z, 0.0,                                           # headF
-        vL.x, vL.y, vL.z, 0.0,                                           # headL
-        vU.x, vU.y, vU.z, 0.0,                                           # headU
+        vF.x, vF.y, vF.z, trimC[0],                                      # headF; the three w are the cap's trim
+        vL.x, vL.y, vL.z, trimC[1],                                      # headL
+        vU.x, vU.y, vU.z, trimC[2],                                      # headU
         furC[0], furC[1], furC[2], 1.0,                                  # fur
         fur2C[0], fur2C[1], fur2C[2], 1.0,                               # fur2
         eyeC[0], eyeC[1], eyeC[2], 1.0,                                  # eye
@@ -351,11 +424,20 @@ def build_rig(
         innerC[0], innerC[1], innerC[2], 1.0,                            # inner
         accC[0], accC[1], accC[2], 1.0,                                  # acc
         float(s.pattern.value), 3.4 * s.outline_width, eyes.value, pose.eye_open,  # p1
-        pose.mouth, spinner, 1.0 if s.nose else 0.0, s.eye_size,         # p2
-        0.17 * shadow, s.pupil_size, float(s.animal.index), collar_bell, # p3
+        # A duck's bill opens and closes, so nothing is painted on its face for the mouth and nose
+        0.0 if duck else pose.mouth, spinner, 1.0 if s.nose and not duck else 0.0, s.eye_size,  # p2
+        0.17 * shadow, s.pupil_size, float(s.animal.index), wears,       # p3
     ]
 
     out.head = V2(hc.x, hc.y)
+    if duck:
+        out.ear_top = flat(H(0.0, 0.0, 20.0 if s.accessory is Accessory.NONE else 30.0))
+        wx, wy = POINTER.x * ch, POINTER.x * sh
+        q = proj(V3(wx, wy, POINTER.z))
+        out.paw = V2(q.x, q.y)
+        out.bones.append(tail_bones)
+        out.bones.append([flat(hip), flat(chest), flat(neck_end), flat(head), flat(H(35.0, 0.0, -8.0))])
+        return out
     e1 = flat(H(-4.0, 13.0, 38.0))
     e2 = flat(H(-4.0, -13.0, 38.0))
     out.ear_top = V2(hc.x, max(e1.y, e2.y))

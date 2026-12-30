@@ -1,4 +1,4 @@
-"""Character styles, enums, all 18 built-ins (12 standard + 6 superheroes), and JSON codecs."""
+"""Character styles, enums, all 19 built-ins (13 standard + 6 superheroes), and JSON codecs."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ class Animal(str, Enum):
     BUNNY = "bunny"
     BEAR = "bear"
     DOG = "dog"
+    DUCK = "duck"
     PICTURE = "picture"
 
     @property
@@ -34,6 +35,7 @@ class Animal(str, Enum):
             Animal.BUNNY: "SQUEAK!",
             Animal.BEAR: "ROAR!",
             Animal.DOG: "WOOF!",
+            Animal.DUCK: "QUACK!",
             Animal.PICTURE: "HEY!",
         }[self]
 
@@ -69,6 +71,7 @@ class Accessory(str, Enum):
     BOW = "bow"
     SANTA = "santa"
     CAPE = "cape"
+    CAP = "cap"
 
     @property
     def label(self) -> str:
@@ -76,6 +79,7 @@ class Accessory(str, Enum):
 
 
 ACCESSORY_LIST = list(Accessory)
+BILL = "FFC629"  # a duck's bill and feet, which take the colour that is the inside of the ears for the others
 
 
 class Power(str, Enum):
@@ -245,7 +249,7 @@ class Style:
         names = [n.strip() for n in re.split("[,，、]", L("surprise.names")) if n.strip()] or ["Biscuit"]
         animals = [
             Animal.CAT, Animal.CAT, Animal.CAT,
-            Animal.FOX, Animal.BUNNY, Animal.BEAR, Animal.DOG,
+            Animal.FOX, Animal.BUNNY, Animal.BEAR, Animal.DOG, Animal.DUCK,
         ]
         animal = random.choice(animals)
         h = random.uniform(0.0, 1.0)
@@ -257,7 +261,7 @@ class Style:
             random.uniform(0.6, 1.0) if dark else random.uniform(0.3, 0.6),
         )
         eye = hsv_to_hex(h + 0.5, 0.65, 0.95)
-        inner = hsv_to_hex(0.98, 0.3, 0.92)
+        inner = BILL if animal is Animal.DUCK else hsv_to_hex(0.98, 0.3, 0.92)
         acc_col = hsv_to_hex(h + 0.35, 0.75, 0.85)
         return cls(
             id=str(uuid.uuid4()).upper(),
@@ -294,6 +298,7 @@ BUILTINS: list[Style] = [
     Style(id="bunny", name="Bunny", animal=Animal.BUNNY, pattern=Pattern.SOLID, fur="FFF9F3", fur2="F3DCD3", eye="3A2B2B", pupil="241919", pupil_size=0.9, outline="D9C6BF", inner="F6B8BE", nose=True, accent="F08CA0", word="SQUEAK!"),
     Style(id="bear", name="Bear", animal=Animal.BEAR, pattern=Pattern.SOLID, fur="8A5A3A", fur2="D9B48C", eye="20130C", pupil="160C07", pupil_size=0.9, eye_size=0.8, inner="D9B48C", nose=True, chub=1.18, word="ROAR!"),
     Style(id="puppy", name="Puppy", animal=Animal.DOG, pattern=Pattern.PATCHES, fur="FFF4E2", fur2="A86A3D", eye="2A1B12", pupil="1B110B", pupil_size=0.9, outline="CDB79C", inner="A86A3D", nose=True, accessory=Accessory.COLLAR, accessory_color="3E8EDE", word="WOOF!"),
+    Style(id="duck", name="Duck", animal=Animal.DUCK, fur="FFFBF5", fur2="E9DFD0", eye="2A211C", pupil="1B1512", pupil_size=0.9, eye_size=0.66, outline="CFC3B4", inner=BILL, accent="4FD0E0", accessory=Accessory.CAP, accessory_color="E8481C", word="QUACK!"),
     Style(id="santa", name="Santa Paws", fur="050505", accessory=Accessory.SANTA),
     Style(id="frog", name="Emoji", animal=Animal.PICTURE, word="RIBBIT!", emoji="🐸"),
     # 6 Superheroes
@@ -306,6 +311,6 @@ BUILTINS: list[Style] = [
 ]
 BUILTIN_IDS = {s.id for s in BUILTINS}
 _WORDS = {
-    "MEOW!": "meow", "YIP!": "yip", "SQUEAK!": "squeak", "ROAR!": "roar", "WOOF!": "woof", "HEY!": "hey", "RIBBIT!": "ribbit",
+    "MEOW!": "meow", "YIP!": "yip", "SQUEAK!": "squeak", "ROAR!": "roar", "WOOF!": "woof", "QUACK!": "quack", "HEY!": "hey", "RIBBIT!": "ribbit",
     "ZAP!": "zap", "FWOOSH!": "fwoosh", "BRRR!": "brrr", "BOOM!": "boom", "POOF!": "poof", "TA-DA!": "tada",
 }

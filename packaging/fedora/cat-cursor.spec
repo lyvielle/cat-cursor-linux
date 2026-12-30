@@ -28,7 +28,7 @@ Requires:       layer-shell-qt
 Recommends:     wireplumber
 
 %description
-Cat Cursor puts an animated cat (or fox, bunny, bear, puppy, superhero, emoji
+Cat Cursor puts an animated cat (or fox, bunny, bear, puppy, duck, superhero, emoji
 or your own picture) on your desktop that runs after your mouse pointer, plays
 with toys when you leave the mouse alone and reacts to clicks and scrolling.
 

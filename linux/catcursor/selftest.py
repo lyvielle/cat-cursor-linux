@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QTimer
 from PySide6.QtGui import QImage
 
+from .duck import POINTER, bill_tip
 from .follower import Follower, MouseSample
 from .maths import V2
 from .model import Model
@@ -40,7 +41,7 @@ def run_logic_tests() -> bool:
             ok = False
             print(f"  FAIL  {name}" + (f": {detail}" if detail else ""))
 
-    # 1. All 18 built-in characters render non-empty images
+    # 1. All 19 built-in characters render non-empty images
     rendered_ok = True
     for s in BUILTINS:
         img = Still.image(s, act=Act.IDLE, t=0.2, scale=0.6)
@@ -184,6 +185,20 @@ def run_logic_tests() -> bool:
                 toys_ok = False
     pics = [_nonzero_pixels(Plaything.picture(k, 46)) for k in TOY_LIST]
     check("all toys move, pose and draw", toys_ok and all(n > 20 for n in pics), str(pics))
+
+    # The duck pecks at the pointer once per click, also while the button stays down
+    pecks_ok = True
+    for act in (Act.LEFT_PAW, Act.RIGHT_PAW, Act.BOTH_PAWS):
+        a = Animator()
+        a.animal, a.held = Animal.DUCK, True
+        a.play(act)
+        near = []
+        for _ in range(60):
+            a.step(1.0 / 60.0)
+            near.append(math.dist(bill_tip(a.pose), (POINTER.x, POINTER.y, POINTER.z)))
+        down = [d < 12.0 for d in near]
+        pecks_ok &= min(near) < 4.0 and sum(b and not n for n, b in zip([False] + down, down)) == 1 and not down[-1]
+    check("the duck pecks once per click", pecks_ok)
 
     # 4. All 6 superhero powers generate and render sparks
     heroes = [s for s in BUILTINS if s.power is not Power.NONE]

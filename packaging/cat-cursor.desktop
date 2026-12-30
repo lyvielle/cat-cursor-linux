@@ -2,7 +2,7 @@
 Type=Application
 Name=Cat Cursor
 GenericName=Animated Cursor Companion
-Comment=An animated cat (or fox, bunny, bear, puppy, or superhero) that chases your mouse pointer
+Comment=An animated cat (or fox, bunny, bear, puppy, duck, or superhero) that chases your mouse pointer
 Exec=cat-cursor
 Icon=cat-cursor
 Terminal=false

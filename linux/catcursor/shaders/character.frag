@@ -52,31 +52,67 @@ vec4 shade(vec2 at) {
     int n = int(u.view.z);
     float D = 1e3, best = -1e4, nearest = 1e3, S = 1e3, dh = 1e3, headZ = -1e4, dl = 1e3, legZ = -1e4;
     float dEar = 1e3, dEar2 = 1e3, contact = 1e3;
+    bool duck = u.p3.z == 5;
     int win = 0, near = 0;
     float wt = 0, nt = 0;
     vec3 nrm = vec3(0, 0, 1);
     for (int i = 0; i < n; i++) {
         Prim q = pr[i];
-        float d = cone(p, q.a.xy, q.b.xy, q.a.w, q.b.w);
+        bool face = q.up.w < 0;
+        float d = face ? 1e3 : cone(p, q.a.xy, q.b.xy, q.a.w, q.b.w);
         D = smin(D, d, q.up.w);
         vec2 ba = q.b.xy - q.a.xy;
         float t = clamp(dot(p - q.a.xy, ba) / max(dot(ba, ba), 1e-3), 0.0, 1.0);
-        float r = mix(q.a.w, q.b.w, t), z = mix(q.a.z, q.b.z, t);
+        float z = mix(q.a.z, q.b.z, t);
         int part = int(q.info.x);
-        if (d < nearest) {
-            nearest = d;
+        float dn = part >= 13 ? d + 3 : d; // where parts melt together, the coat fills the gap, not the bill or cap
+        if (dn < nearest) {
+            nearest = dn;
             near = i;
             nt = t;
         }
         if (d < 0) {
-            vec2 off = p - mix(q.a.xy, q.b.xy, t);
-            float h = sqrt(max(r * r - dot(off, off), 0.0));
-            float zz = z + h;
-            if (zz > best) {
-                best = zz;
-                win = i;
-                wt = t;
-                nrm = vec3(off, h) / (r > 1e-5 ? r : 1.0);
+            // The duck is short and round, so its parts are also seen end on. Which ball between a and b is in front
+            // there: the exact one, or one of the ends. The others keep the nearest point of the middle line.
+            float front = t;
+            if (duck) {
+                vec2 o = p - q.a.xy;
+                float dr = q.b.w - q.a.w, dz = q.b.z - q.a.z, A = dr * dr - dot(ba, ba), B = q.a.w * dr + dot(o, ba);
+                float disc = B * B - A * (q.a.w * q.a.w - dot(o, o));
+                if (A < -1e-3 && disc > 0) front = clamp((-dz * sqrt(disc / (dz * dz - A)) - B) / A, 0.0, 1.0);
+            }
+            for (int e = 0; e < (duck ? 3 : 1); e++) {
+                float te = e == 0 ? front : float(e - 1), r = mix(q.a.w, q.b.w, te);
+                vec2 off = p - mix(q.a.xy, q.b.xy, te);
+                float h = sqrt(max(r * r - dot(off, off), 0.0));
+                float zz = mix(q.a.z, q.b.z, te) + h;
+                if (duck && h <= 0) continue;
+                if (part == 14 && dot(vec3(off, h), u.headU.xyz) < -.1 * r) continue; // the cap ends here
+                if (zz > best) {
+                    best = zz;
+                    win = i;
+                    wt = te;
+                    nrm = vec3(off, h) / (r > 1e-5 ? r : 1.0);
+                }
+            }
+        }
+        if (face) { // flat: a to b is its middle, the radius half its width, up goes across
+            vec3 along = q.b.xyz - q.a.xyz;
+            vec2 off = p - q.a.xy;
+            float det = cross2(along.xy, q.up.xy);
+            if (abs(det) > 1e-3) {
+                float ft = cross2(off, q.up.xy) / det, across = cross2(along.xy, off) / det;
+                float zz = q.a.z + ft * along.z + across * q.up.z;
+                if (abs(ft - .5) <= .51 && abs(across) <= mix(q.a.w, q.b.w, ft)) { // a little longer: no gap to the next
+                    D = -1e3;
+                    if (zz > best) {
+                        best = zz;
+                        win = i;
+                        wt = ft;
+                        nrm = normalize(cross(along, q.up.xyz));
+                        if (nrm.z < 0) nrm = -nrm;
+                    }
+                }
             }
         }
         if (part == 2) {
@@ -119,12 +155,50 @@ vec4 shade(vec2 at) {
     float hh = 1 - dot(hq, hq);
     vec3 hv = vec3(hq, sqrt(max(hh, 0.0)));
     float f = dot(hv, vF), l = dot(hv, vL), uu = dot(hv, vU);
+    bool cap = u.p3.w == 2;
+    float eyeU = duck ? .20 : .03;
     bool isHead = part == 2 || part == 12;
 
     vec3 col = u.fur.rgb;
     float m = 0;
+    vec3 P = vec3(p, best < -9e3 ? mix(w.a.z, w.b.z, wt) : best), B = vec3(0);
+    if (duck) { // where on the part (T) and on the body (B: forward, left, up from the hip) this spot is in 3D
+        vec3 v = w.b.xyz - w.a.xyz, bF = normalize(pr[0].b.xyz - pr[0].a.xyz), bU = pr[0].up.xyz, q = P - pr[0].a.xyz;
+        T = mix(w.info.y, w.info.z, clamp(dot(P - w.a.xyz, v) / max(dot(v, v), 1e-3), 0.0, 1.0));
+        B = vec3(dot(q, bF), dot(q, cross(bU, bF)), dot(q, bU));
+    }
     if (part <= 9 || part == 12) {
-        if (pat == 1) {
+        if (duck && (part != 2 || pat == 5)) {
+            bool trunk = part <= 2, wing = part == 3 || part == 4;
+            if (pat == 1) { // bars fan out across the back and neck and fade towards the breast
+                vec2 fan = B.xz - vec2(-6, 24);
+                float b = abs(fract(trunk ? atan(fan.y, fan.x) * 2.4 : T * 5 + .1) - .5) * 2;
+                float wide = trunk ? mix(1.02, .55, clamp((36 - length(fan)) / 18, 0.0, 1.0)) : T < .2 ? 2.0 : .62;
+                m = part == 9 ? smoothstep(.20, .26, T) : smoothstep(.0, .12, b - wide);
+            } else if (pat == 2) { // breast and wing tips
+                if (trunk)
+                    m = smoothstep(-.6, .6, mix(12.0, 4.5, smoothstep(0.0, 22.0, B.z)) - abs(B.y)) *
+                        smoothstep(-1.0, 1.0, B.x - 18);
+                else if (wing)
+                    m = smoothstep(.78, .82, T);
+            } else if (pat == 3) {
+                vec3 wob = B + 1.5 * sin(B.yzx * .45);
+                if (!wing)
+                    m = smoothstep(-.5, .5, max(max(12 - length(wob - vec3(26, 11, 4)), 13 - length(wob - vec3(-4, -7, 12))),
+                                                9 - length(wob - vec3(17, -7, 32))));
+                if (part == 9 || (wing && B.y > 0)) m = max(m, smoothstep(.44, .48, T));
+            } else if (pat == 4)
+                m = part == 9 ? smoothstep(.05, .5, T) : wing ? smoothstep(.45, 1.0, T) : 0.0;
+            else if (pat == 5) {
+                vec3 g = part == 2 ? vec3(f, l, uu) * 2.2 + 7 : B / 6.5 + 20;
+                if (!trunk) g = vec3(dot(P - w.a.xyz, normalize(w.b.xyz - w.a.xyz)), dot(P - w.a.xyz, w.up.xyz), 0) / 6.5 + 20.3;
+                vec3 c = floor(g);
+                float r = hash(vec2(mod(c.x + c.z * 11, 48.0), mod(c.y + c.z * 5, 16.0)));
+                m = r > .35 ? 1 - smoothstep(.27, .35, length(fract(g) - .5 - (r - .5) * .3)) : 0;
+                if (part == 2 && f > .2 && uu < .55) m = 0; // not on the face
+            } else if (pat >= 6)
+                m = part == 9 ? 1 - smoothstep(.40, .44, T) : part == 1 && pat == 6 ? 1 - smoothstep(27.0, 28.0, B.z) : 1.0;
+        } else if (pat == 1) {
             float wv = .04 * sin(dorsal * 5);
             if (part == 0 || part == 1) {
                 float b = abs(fract((T + (part == 1 ? .1 : 0.0) + wv) * 3.4) - .5) * 2;
@@ -179,7 +253,7 @@ vec4 shade(vec2 at) {
                 float se = aa / u.headC.w;
                 if (pat == 6)
                     m = cover(
-                        max(abs(uu - .03) - .27 + .10 * abs(l) - .05 * (1 - smoothstep(.0, .12, abs(l))),
+                        max(abs(uu - eyeU) - .27 + .10 * abs(l) - .05 * (1 - smoothstep(.0, .12, abs(l))),
                             abs(l) - .93),
                         se * 1.5); // eye mask
                 else
@@ -188,18 +262,21 @@ vec4 shade(vec2 at) {
             } else if (part == 2 && pat == 7)
                 m = 1;
             if (part == 2 && pat == 6 && hh > 0 && f <= 0)
-                m = 1 - smoothstep(.08, .12, abs(uu - .03)); // the mask's band goes round
+                m = 1 - smoothstep(.08, .12, abs(uu - eyeU)); // the mask's band goes round
             if (part == 8 && pat == 7) m = 1;
+            if (duck && part == 2 && pat == 6) // no ears for its mask to end at: it narrows to a band
+                m = cover(abs(uu - eyeU) - mix(.09, .26, smoothstep(-.1, .5, f)), aa / u.headC.w * 1.5);
         }
         col = mix(col, u.fur2.rgb, clamp(m, 0.0, 1.0));
         if (pat >= 6) { // boots and belt in the cape's colour
             float ac = part == 7                  ? 1.0
                        : (part == 4 || part == 6) ? smoothstep(.70, .74, T)
+                       : part == 0 && duck        ? 1 - smoothstep(1.3, 1.7, abs(B.z + 8))
                        : part == 0                ? 1 - smoothstep(.055, .075, abs(T - .30))
                                                   : 0.0;
             col = mix(col, u.acc.rgb, ac);
         }
-        if (u.p3.z == 1 && part == 7 && pat < 6) col = u.inner.rgb; // fox socks
+        if ((u.p3.z == 1 || duck) && part == 7 && pat < 6) col = u.inner.rgb; // fox socks, duck feet
         if (u.p3.z == 3 && part == 12) col = u.fur2.rgb;            // bear muzzle
         if (part == 8 && u.p3.z != 4) {                             // inside of the ear
             float d = w.info.w > 0 ? dEar : dEar2, low = u.p3.z == 3 ? 1.0 : smoothstep(.12, .5, T);
@@ -209,6 +286,24 @@ vec4 shade(vec2 at) {
         col = u.acc.rgb * mix(.86, 1.0, clamp(nrm.y + .7, 0.0, 1.0));
     else if (part == 11)
         col = vec3(.985, .98, .96) * mix(.9, 1.0, clamp(nrm.y + .8, 0.0, 1.0));
+    else if (part == 13) { // bill and legs
+        col = u.inner.rgb * mix(.84, 1.0, clamp(nrm.y + .7, 0.0, 1.0));
+        if (w.info.w < 0) col *= .88;
+        if (w.info.w > 1) col = vec3(.66, .13, .18);
+    } else if (part == 14) { // cap: panels, an opening with a strap (it is worn backwards) and the edge
+        vec2 off = p - w.a.xy;
+        vec3 b = vec3(off, sqrt(max(w.a.w * w.a.w - dot(off, off), 0.0))) / w.a.w;
+        float bf = dot(b, vF), bl = dot(b, vL), bu = dot(b, vU), ba = aa / w.a.w;
+        float c = bf / max(length(vec2(bf, bl)), 1e-3);
+        col = mix(vec3(.985, .98, .96), u.acc.rgb, 1 - smoothstep(-.08, .08, (4 * c * c - 3) * c));
+        if (bf > 0) {
+            col = mix(col, u.acc.rgb, cover(max(abs(bl) - .36, bu - .2), ba));
+            col = mix(col, vec3(.11, .09, .08), cover(max((length(vec2(bl, bu - .2) / .36) - 1) * .36, .2 - bu), ba));
+        }
+        col = mix(col, vec3(u.headF.w, u.headL.w, u.headU.w), cover(bu - .09, ba));
+        col *= mix(.86, 1.0, clamp(b.y + .7, 0.0, 1.0));
+    } else if (part == 15)
+        col = vec3(u.headF.w, u.headL.w, u.headU.w) * mix(.82, 1.0, clamp(nrm.y + .7, 0.0, 1.0));
     if (part == 11 && u.p2.z < 5 && u.p3.w == 1)
         col = vec3(.95, .75, .25) * mix(.8, 1.05, clamp(nrm.y + .7, 0.0, 1.0));
 
@@ -226,7 +321,7 @@ vec4 shade(vec2 at) {
     // Face
     if (isHead && hh > 0 && f > 0) {
         float es = .245 * u.p2.w, ex = .43;
-        vec2 e = vec2(abs(l) - ex, uu - .03) / es;
+        vec2 e = vec2(abs(l) - ex, uu - eyeU) / es;
         float fw = max(aa / u.headC.w / es * 1.1 / max(.3, abs(f)), .02);
         if (abs(l) < 1) {
             int mode = int(u.p1.z);
@@ -265,15 +360,16 @@ vec4 shade(vec2 at) {
                 max(abs(abs(l) - .09) - .035 * clamp((g.y + .02) / (.12 * k), 0.0, 1.0), -g.y - .02);
             col = mix(col, vec3(1), cover(max(tooth, mth), fa) * step(.4, k));
         }
-        if (u.p2.y >= 0) { // loading spinner on the forehead
-            vec2 g = vec2(l, uu - .52);
-            float r = length(g), a = atan(g.x, g.y) / 6.28318;
-            float cell = floor(a * 8 + .5), ca = cell / 8 * 6.28318;
-            vec2 c = vec2(sin(ca), cos(ca)) * .155;
-            float on = fract(cell / 8 - u.p2.y);
-            vec3 sc = dot(u.fur.rgb, vec3(.33)) > .5 ? vec3(.1) : vec3(1);
-            col = mix(col, sc, cover(length(g - c) - .036, fa) * mix(.15, 1.0, on * on) * step(r, .3));
-        }
+    }
+    if (u.p2.y >= 0 && (part == 14 || (isHead && !cap)) && hh > 0 && f > 0) { // loading spinner on the forehead, or in the cap's opening
+        float fa = aa / u.headC.w * 1.2;
+        vec2 g = vec2(l, uu - (cap ? .80 : .52));
+        float r = length(g), a = atan(g.x, g.y) / 6.28318;
+        float cell = floor(a * 8 + .5), ca = cell / 8 * 6.28318;
+        vec2 c = vec2(sin(ca), cos(ca)) * .155;
+        float on = fract(cell / 8 - u.p2.y);
+        vec3 sc = !cap && dot(u.fur.rgb, vec3(.33)) > .5 ? vec3(.1) : vec3(1);
+        col = mix(col, sc, cover(length(g - c) - .036, fa) * mix(.15, 1.0, on * on) * step(r, .3));
     }
     if ((u.p2.z > 0 || u.p3.z == 1 || u.p3.z == 4) && isHead && vF.z > -.25) { // nose, sits on the muzzle tip
         float reach = u.p3.z == 1 ? 1.34 : (u.p3.z == 4 ? 1.36 : (u.p3.z == 3 ? 1.12 : .97));

@@ -208,6 +208,12 @@ _LINUX = {
     "cursor.gpuNote": "Uses much less processor time. Changes apply after restarting Cat Cursor.",
     "cursor.drawsGpu": "Drawing with: {name}",
     "cursor.drawsCpu": "Drawing with: the processor",
+    "animal.duck": "Duck",
+    "style.duck": "Duck",
+    "word.quack": "QUACK!",
+    "wear.cap": "Baseball cap",
+    "edit.bill": "Bill and feet",
+    "edit.brim": "Its brim",
     "cursor.shortcutKde": "{keys} turns the cat on or off from anywhere (KDE Plasma).",
 }
 

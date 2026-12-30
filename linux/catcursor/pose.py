@@ -8,6 +8,7 @@ from enum import Enum
 from typing import Optional
 
 from .maths import PI, TAU, V3, clamp01, frac, smooth, wrap_angle
+from .style import Animal
 from .toys import Plaything
 
 
@@ -321,6 +322,7 @@ class Animator:
         self.turn_rate: float = 0.0
         self.push: float = 0.0
         self.heading: float = -2.3
+        self.animal: Animal = Animal.CAT  # a duck moves in its own way
         self.phase: float = 0.0
         self.gait: float = 1.3
         self.held: bool = False
@@ -386,7 +388,8 @@ class Animator:
         )
         self.wind += (want_wind - self.wind) * (1.0 - math.exp(-7.0 * dt))
         d = self.act.duration
-        if self.held and self.act in (Act.LEFT_PAW, Act.RIGHT_PAW, Act.BOTH_PAWS) and self.t > 0.16:
+        # A paw stays down as long as the button does; a duck pecks once
+        if self.held and self.animal is not Animal.DUCK and self.act in (Act.LEFT_PAW, Act.RIGHT_PAW, Act.BOTH_PAWS) and self.t > 0.16:
             self.t = 0.16
         else:
             self.t += dt
@@ -471,8 +474,7 @@ class Animator:
         q = (p - 0.55) / 0.45
         return V3(amp * (-1.0 + 2.0 * smooth(q)), 0.0, lift * math.sin(PI * q))
 
-    def _target(self) -> Pose:
-        p = Pose()
+    def _moves(self, p: Pose) -> None:
         act = self.act
         t = self.t
         tm = self.time
@@ -608,6 +610,17 @@ class Animator:
             p.hr = p.hr + self._foot(f, 3.0, 4.0)
             p.fr = p.fr + self._foot(f + 0.5, 3.0, 4.0)
             p.hl = p.hl + self._foot(f + 0.5, 3.0, 4.0)
+
+    def _target(self) -> Pose:
+        p = Pose()
+        act = self.act
+        tm = self.time
+        if self.animal is Animal.DUCK:
+            from .duck import moves
+
+            moves(p, self)
+        else:
+            self._moves(p)
 
         look = wrap_angle(-PI * 0.5 - self.heading)
         if act in (Act.SIT, Act.LOADING, Act.SLEEP):

@@ -171,6 +171,7 @@ class Still:
 
         a = Animator()
         a.heading = heading
+        a.animal = s.animal
         if act is Act.WALK:
             a.gait = 1.6
         elif act is Act.RUN:
@@ -209,7 +210,7 @@ class Still:
     def head(s: Style, px: int) -> QImage:
         if s.animal is Animal.PICTURE:
             return Sticker.image(s).scaled(px, px, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        side = 106.0 if s.animal is Animal.BUNNY else 78.0
+        side, y = {Animal.BUNNY: (106.0, 92.0), Animal.DUCK: (62.0, 82.0)}.get(s.animal, (78.0, 92.0))
 
         def _tweak(p: Pose) -> None:
             p.head_pitch = 0.3
@@ -219,7 +220,7 @@ class Still:
 
         return Still.image(
             s, act=Act.SIT, heading=-1.75, scale=px / side,
-            crop=(120.0 - side * 0.5, 58.0 + 34.0, side, side),
+            crop=(120.0 - side * 0.5, y, side, side),
             shadow=0.0, tweak=_tweak,
         )
 
@@ -241,8 +242,7 @@ class Still:
             i = px * 0.12
             p.drawImage(r.adjusted(i, i, -i, -i), Sticker.image(s))
         else:
-            side = 124.0 if s.animal is Animal.BUNNY else 96.0
-            y = 78.0 if s.animal is Animal.BUNNY else 74.0
+            side, y = {Animal.BUNNY: (124.0, 78.0), Animal.DUCK: (78.0, 72.0)}.get(s.animal, (96.0, 74.0))
 
             def _tweak(po: Pose) -> None:
                 po.head_pitch = 0.3
@@ -287,7 +287,7 @@ class Still:
             inset = 110.0 * S
             p.drawImage(r.adjusted(inset, inset, -inset, -inset), st)
         else:
-            side = 132.0 if s.animal is Animal.BUNNY else 95.0
+            side, y = {Animal.BUNNY: (132.0, 80.0), Animal.DUCK: (76.0, 73.0)}.get(s.animal, (95.0, 80.0))
 
             def _tweak(po: Pose) -> None:
                 po.head_roll = 0.1
@@ -300,7 +300,7 @@ class Still:
             head_img = Still.image(
                 s, act=Act.SIT, heading=-1.85,
                 scale=824.0 * S / side,
-                crop=(120.0 - side * 0.5, 58.0 + 22.0, side, side),
+                crop=(120.0 - side * 0.5, y, side, side),
                 shadow=0.0, tweak=_tweak,
             )
             p.drawImage(r, head_img)

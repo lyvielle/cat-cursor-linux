@@ -38,7 +38,7 @@ from .powers import Powers
 from .renderer import Renderer
 from .rig import CANVAS_W, build_rig
 from .still import Sticker, Still, Thumbs
-from .style import ACCESSORY_LIST, ANIMAL_LIST, BUILTINS, PATTERN_LIST, POWER_LIST, Accessory, Animal, Pattern, Power, Style
+from .style import ACCESSORY_LIST, ANIMAL_LIST, BILL, BUILTINS, PATTERN_LIST, POWER_LIST, Accessory, Animal, Pattern, Power, Style
 from .toys import TOY_LIST, Plaything
 
 EMOJI_CHOICES = [
@@ -187,8 +187,9 @@ class StageWidget(QWidget):
         self.anim.gait = 2.7 if self.act is Act.RUN else 1.5
         if self.anim.finished:
             self.anim.play(self.act, restart=True)
-        self.anim.step(dt)
         s = self.model.current
+        self.anim.animal = s.animal
+        self.anim.step(dt)
         k = 436.0 / CANVAS_W
         h = self.anim.heading
         v = 420.0 if self.anim.act is Act.RUN else 0.0
@@ -775,7 +776,7 @@ class StudioWindow(QMainWindow):
             t.on = i == open_
             t.setVisible(not (pic and 0 < i < 4))
             t.update()
-        need = "cursor" if open_ == CURSOR_TAB else f"{open_} {s.animal.value} {s.pattern is Pattern.SOLID} {s.pattern.value >= 6} {s.accessory is Accessory.NONE} {s.power is Power.NONE}"
+        need = "cursor" if open_ == CURSOR_TAB else f"{open_} {s.animal.value} {s.pattern is Pattern.SOLID} {s.pattern.value >= 6} {s.accessory is Accessory.NONE} {s.accessory is Accessory.CAP} {s.power is Power.NONE}"
         if need != self._form:
             focused = self.focusWidget()
             was = focused.accessibleName() if focused is not None and self._panel.isAncestorOf(focused) else ""
@@ -937,10 +938,16 @@ class StudioWindow(QMainWindow):
                     st.fluff = 2.4
                 elif old is Animal.FOX:
                     st.fluff = 1.0
+                if a is Animal.DUCK:
+                    st.inner = BILL
+                elif st.inner == BILL:
+                    st.inner = "F6B8BE"
                 st.animal = a
 
             def animal_picture(st: Style, i: int) -> None:
                 st.animal = ANIMAL_LIST[i]
+                if st.animal is Animal.DUCK:
+                    st.inner = BILL
                 if st.animal is Animal.PICTURE and not st.image_file and not st.emoji:
                     st.emoji = "🐸"
 
@@ -963,7 +970,7 @@ class StudioWindow(QMainWindow):
             self._tint(L("edit.mainColour"), "fur")
             if s.pattern is not Pattern.SOLID or s.animal is Animal.BEAR:
                 self._tint(L("edit.secondColour"), "fur2")
-            self._tint(L("edit.insideEars"), "inner")
+            self._tint(L("edit.bill" if s.animal is Animal.DUCK else "edit.insideEars"), "inner")
         elif open_ == 1:
             self._style_slide(L("edit.eyeSize"), "eyeSize", 0.6, 1.4, "eye_size")
             self._style_slide(L("edit.pupilSize"), "pupilSize", 0.3, 0.95, "pupil_size")
@@ -974,9 +981,10 @@ class StudioWindow(QMainWindow):
         elif open_ == 2:
             self._style_slide(L("edit.body"), "body", 0.8, 1.35, "chub")
             self._style_slide(L("edit.head"), "head", 0.8, 1.25, "head")
-            self._style_slide(L("edit.ears"), "ears", 0.5, 1.5, "ears")
+            if s.animal is not Animal.DUCK:
+                self._style_slide(L("edit.ears"), "ears", 0.5, 1.5, "ears")
             self._style_slide(L("edit.tail"), "tail", 0.4, 1.3, "tail")
-            if s.animal not in (Animal.BUNNY, Animal.BEAR):
+            if s.animal not in (Animal.BUNNY, Animal.BEAR, Animal.DUCK):
                 self._style_slide(L("edit.fluff"), "fluff", 0.8, 3.0, "fluff")
         elif open_ == 3:
             self._pick(L("edit.wearing"), [a.label for a in ACCESSORY_LIST], lambda x: ACCESSORY_LIST.index(x.accessory), lambda st, i: setattr(st, "accessory", ACCESSORY_LIST[i]))
@@ -985,6 +993,8 @@ class StudioWindow(QMainWindow):
             self._powers()
             if s.power is not Power.NONE:
                 self._tint(L("edit.powerColour"), "accent")
+            elif s.accessory is Accessory.CAP:
+                self._tint(L("edit.brim"), "accent")
         else:
             self._style_slide(L("edit.edgeWidth"), "edge", 0.0, 2.0, "outline_width")
             self._tint(L("edit.edgeColour"), "outline")

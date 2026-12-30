@@ -408,6 +408,7 @@ class OverlayWindow(QObject):
         self.follower.size = k
         self.follower.allow_sleep = self.model.set.naps
         self.follower.toy = Plaything.read(self.model.set.toy)
+        self.follower.anim.animal = self.model.current.animal
         was_x, was_y = self.follower.pos.x, self.follower.pos.y
         self.follower.step(dt, m)
         if self.follower.cue is not None:
