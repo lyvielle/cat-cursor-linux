@@ -1,5 +1,5 @@
 #version 330 core
-// GLSL port of Sources/Powers.swift. Blending uses premultiplied alpha.
+// Draws the superhero particles. Must match _shader.c. Blending uses premultiplied alpha.
 flat in vec4 ab, color, shape;
 uniform vec4 view;
 uniform vec2 pixels;

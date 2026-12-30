@@ -3,7 +3,6 @@
 import json, pathlib, re, sys
 
 here, bad = pathlib.Path(__file__).parent, 0
-base = lambda k: re.sub(r"\.(mac|windows)$", "", k)
 slots = lambda s: set(re.findall(r"\{[a-z]+\}", s))
 
 def once(pairs):
@@ -25,13 +24,13 @@ for p in sorted(here.glob("*.json")):
         if not str(j.get("language") or "").strip(): wrong.append('"language" is empty')
         if j.get("code") != p.stem: wrong.append(f'"code" must be "{p.stem}", like the file\'s name')
         for k, v in texts.items():
-            like = en.get(k, en.get(base(k)))
+            like = en.get(k)
             if like is None: wrong.append(f"{k}: the app has no such text")
             elif not isinstance(v, str) or not v.strip(): wrong.append(f"{k}: empty")
             elif len(v) > 600: wrong.append(f"{k}: too long")
             elif slots(v) != slots(like): wrong.append(f"{k}: must contain {' '.join(sorted(slots(like))) or 'no {words}'}")
             elif k.startswith("word.") and len(v) > 10: wrong.append(f"{k}: longer than 10 characters")
-        left = [k for k in en if base(k) == k and k not in texts]
+        left = [k for k in en if k not in texts]
         if left: notes.append(f"{len(left)} texts will be in English: {', '.join(left[:8])}{'…' if len(left) > 8 else ''}")
     except ValueError as e: wrong.append(str(e))
     print(("WRONG " if wrong else "fine  ") + p.name)

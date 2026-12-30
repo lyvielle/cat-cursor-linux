@@ -1,4 +1,4 @@
-"""Vector and math helpers matching Cat Cursor's Swift/C# math primitives."""
+"""Vector and math helpers."""
 
 from __future__ import annotations
 

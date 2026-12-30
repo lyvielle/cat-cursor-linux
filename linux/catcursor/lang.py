@@ -1,4 +1,4 @@
-"""Languages: one JSON file each (shared with the Mac and Windows versions), plus ones people add themselves."""
+"""Languages: one JSON file each, plus ones people add themselves."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ from typing import Optional
 from PySide6.QtCore import QLocale
 
 _SLOT = re.compile(r"\{[a-z]+\}")
-_SUFFIXES = (".mac", ".windows", ".linux")
 
 
 def _shipped_dir() -> Optional[Path]:
@@ -28,10 +27,7 @@ class Problem(Exception):
 
 
 def base(k: str) -> str:
-    for s in _SUFFIXES:
-        if k.endswith(s):
-            return k[: -len(s)]
-    return k
+    return k.removesuffix(".linux")
 
 
 def slots(s: str) -> set[str]:
@@ -197,7 +193,7 @@ class Lang:
         return ["Noto Sans", "DejaVu Sans"] + extra
 
 
-# Only the Linux version has these, so no language file translates them yet.
+# No language file translates these yet.
 _LINUX = {
     "pointer.own": "Use my own pointer…",
     "pointer.dot": "Use the dot",

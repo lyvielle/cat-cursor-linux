@@ -1,5 +1,5 @@
 #version 330 core
-// GLSL port of Sources/Renderer.swift, with the Linux rig and crop coordinates.
+// Draws the character. Must match _shader.c.
 struct Prim {
     vec4 a, b, sh, up, info;
 };

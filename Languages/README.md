@@ -1,6 +1,6 @@
 # Translate Cat Cursor
 
-Every language is one file in this folder. The Mac and Windows apps use the same files, and they only hold text.
+Every language is one file in this folder. They only hold text.
 
 ## Make a language
 
@@ -24,7 +24,6 @@ You can also give the file to an AI such as Claude and ask it to translate the r
 - `word.…` is what the characters shout. Use the sound that animal makes in your language, in 10 characters or less.
 - `surprise.names` is a list of pet names with commas in between. Pick your own.
 - Keep the labels under `edit.` short, because there isn't much room.
-- `menu.off.mac` or `cursor.login.windows` is only for that system. You only need such a line if the words should differ there.
 - Languages written from right to left show up, but the window isn't mirrored for them yet.
 
 ## Share it

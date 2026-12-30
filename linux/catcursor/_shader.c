@@ -1,7 +1,6 @@
 /*
  * Cat Cursor native SDF character & superhero spark renderer (C99).
- * Direct 1:1 port of Cat Cursor v1.3 Metal shaders (Sources/Renderer.swift & Sources/Powers.swift)
- * with per-frame cone precomputation for ~4-5x faster CPU rendering.
+ * Draws the same as shaders/character.frag and shaders/sparks.frag, with per-frame cone precomputation for ~4-5x faster CPU rendering.
  * Outputs premultiplied BGRA32 (Qt QImage::Format_ARGB32_Premultiplied on little-endian).
  */
 
