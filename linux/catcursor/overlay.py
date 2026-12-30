@@ -528,9 +528,11 @@ class OverlayWindow(QObject):
             surf.pointer = self._own_pointer() if show_sw_dot else None
             surf.present(char_img, local_char_rect, spark_img, local_spark_rect, self.yarn, local_yarn, local_dot, alpha)
 
-        # Adaptive frame pacing
+        # Adaptive frame pacing. Lying down is slow and smooth: a low frame rate shows, so it gets every frame.
+        settling = a.act is Act.SLEEP and a.t < 5.0
         quiet = (
-            self.follower.idle > 1.5
+            not settling
+            and self.follower.idle > 1.5
             and math.hypot(self.follower.pos.x - was_x, self.follower.pos.y - was_y) < 0.05
             and not self.yarn.moving
             and self.powers.empty
@@ -538,6 +540,6 @@ class OverlayWindow(QObject):
             and a.toy_show < 0.02
             and abs(self._fade - target_fade) < 0.01
         )
-        want_ms = 66 if (a.act is Act.SLEEP and self.follower.idle > 45.0) else (33 if quiet else 16)
+        want_ms = 66 if (a.act is Act.SLEEP and not settling) else (33 if quiet else 16)
         if self._timer.interval() != want_ms:
             self._timer.setInterval(want_ms)
