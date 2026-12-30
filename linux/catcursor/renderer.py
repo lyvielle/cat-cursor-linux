@@ -21,17 +21,13 @@ def _find_or_build_lib() -> ctypes.CDLL:
     # 125% of a core at 60 FPS, against 47% when they sleep, for the same render time.
     os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
     here = Path(__file__).resolve().parent
-    candidates = [
-        here / "_catshader.so",
-        here.parents[2] / "lib" / "cat-cursor" / "_catshader.so",  # PREFIX/share/cat-cursor/catcursor -> PREFIX/lib
-        Path("/usr/lib64/cat-cursor/_catshader.so"),
-        Path("/usr/lib/cat-cursor/_catshader.so"),
-    ]
-    for cand in candidates:
-        if cand.is_file():
-            return ctypes.CDLL(str(cand))
+    # Installed: PREFIX/share/cat-cursor/catcursor -> PREFIX/lib. Not /usr/lib/cat-cursor in general: a checkout
+    # would then draw with the installed copy's old code.
+    installed = here.parents[2] / "lib" / "cat-cursor" / "_catshader.so"
+    if installed.is_file():
+        return ctypes.CDLL(str(installed))
 
-    # Development mode fallback: compile _shader.c + _wlidle.c on the fly into cache/local dir
+    # A checkout: build _shader.c + _wlidle.c next to them (or in the cache), again whenever they change
     src = here / "_shader.c"
     idle_src = here / "_wlidle.c"
     if not src.is_file():
