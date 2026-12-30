@@ -24,6 +24,11 @@
     <binary>cat-cursor</binary>
   </provides>
   <releases>
+    <release version="1.6.0" date="2026-12-30">
+      <description>
+        <p>A new duck character that pecks at the pointer and quacks, and a baseball cap for every animal.</p>
+      </description>
+    </release>
     <release version="1.5.1" date="2026-12-30">
       <description>
         <p>Drawing with the processor uses about a quarter of the processor time it used before, and the cat lies down to sleep smoothly.</p>
