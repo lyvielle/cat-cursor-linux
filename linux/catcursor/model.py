@@ -67,7 +67,7 @@ class Settings:
         s = cls(
             selected=str(d.get("selected", "midnight")),
             enabled=bool(d.get("enabled", True)),
-            hide_pointer=bool(d.get("hidePointer", False)),
+            hide_pointer=bool(d.get("hidePointer", True)),
             show_dot=bool(d.get("showDot", True)),
             pointer_image=Path(str(d.get("pointerImage", ""))).name,
             pointer_tip=bool(d.get("pointerTip", False)),

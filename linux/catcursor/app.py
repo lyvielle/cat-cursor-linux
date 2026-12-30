@@ -299,6 +299,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         background="--background" in args or "--toggle" in args,
         cursor_tab="--cursortab" in args,
     )
+    if "--toggle" in args:  # it wasn't running, so there was no cat: turn it on even if it was saved as off
+        _controller.model.toggle(True)
     return qt_app.exec()
 
 
