@@ -10,6 +10,12 @@
 #include <string.h>
 
 #define MAX_PRIMS 128
+#ifdef _OPENMP
+#include <omp.h>
+/* One thread costs the least processor time; each extra one adds coordination. Use more only while frames
+   are slow (a big cat, a slow processor): double above 11 ms a frame, halve below 4 ms, at most 4. */
+static int render_threads = 1;
+#endif
 
 typedef struct { float x, y; } f2;
 typedef struct { float x, y, z; } f3;
@@ -459,6 +465,93 @@ static inline f4 shade_pixel(f2 at, const Uniforms *u, const PrepPrim *pr, int n
     return c;
 }
 
+/* Distance from (x, y) to the segment a-b. */
+static inline float seg_dist(float x, float y, float ax, float ay, float bx, float by) {
+    float bax = bx - ax, bay = by - ay;
+    float l2 = bax * bax + bay * bay;
+    float t = l2 > 1e-12f ? clampf(((x - ax) * bax + (y - ay) * bay) / l2, 0.0f, 1.0f) : 0.0f;
+    float dx = x - (ax + bax * t), dy = y - (ay + bay * t);
+    return sqrtf(dx * dx + dy * dy);
+}
+
+/*
+ * Keeps, in order, the primitives that can change any pixel of a tile; returns how many, or 0 when every
+ * pixel of the tile is certainly transparent. Exact: a dropped primitive provably leaves shade_pixel's
+ * result unchanged for every sample point in the tile.
+ *   cx, cy: tile centre in rig space; r, rs: its half diagonal in rig space and in the squashed shadow space.
+ * Bounds: a round cone lies between its axis segment's capsules of radius min(ra, rb) and max(ra, rb), so
+ * over the tile  seg - r - max(ra, rb) <= d <= seg + r - min(ra, rb)  (seg: distance from the centre).
+ * The smin chain D (and S) never rises above the smallest d so far, never falls more than the largest k below
+ * it, and smin(X, d, k) == d whenever X >= d + k. So a primitive cannot change D when
+ *   - its lower bound is at least an earlier primitive's upper bound plus its own k (the step is a no-op), or
+ *   - a later primitive j is so close that D becomes exactly d_j there whatever came before: every bound
+ *     before j, minus the largest k, is at least j's upper bound plus k_j.
+ * Either way it is never "nearest" either, and with d > 0 never "best". Head, leg, ear and contact
+ * primitives have their own rules below.
+ */
+static int tile_prims(const PrepPrim *pr, int n, float cx, float cy, float r, float rs, float k_max,
+                      float ow, float aa, int has_shadow, PrepPrim *out) {
+    const float eps = 0.01f;
+    float lb[MAX_PRIMS], ub[MAX_PRIMS], lbs[MAX_PRIMS], ubs[MAX_PRIMS];
+    for (int i = 0; i < n; i++) {
+        const PrepPrim *q = &pr[i];
+        float seg = seg_dist(cx, cy, q->ax, q->ay, q->bx, q->by);
+        lb[i] = seg - r - fmaxf(q->ra, q->rb);
+        ub[i] = seg + r - fminf(q->ra, q->rb);
+        if (has_shadow) {
+            float sseg = seg_dist(cx, cy * 2.1f, q->sax, q->say, q->sbx, q->sby);
+            lbs[i] = sseg - rs - fmaxf(q->sra, q->srb);
+            ubs[i] = sseg + rs - fminf(q->sra, q->srb);
+        }
+    }
+    /* The last j that makes everything before it irrelevant to D (and to S). */
+    int cut_d = 0, cut_s = 0;
+    float pre_d = 1e9f, pre_s = 1e9f;
+    for (int j = 0; j < n; j++) {
+        float k = pr[j].k < 0.01f ? 0.0f : pr[j].k;
+        if (j > 0 && pre_d - k_max >= ub[j] + k + eps) cut_d = j;
+        if (lb[j] < pre_d) pre_d = lb[j];
+        if (has_shadow) {
+            if (j > 0 && pre_s - 6.0f >= ubs[j] + 6.0f + eps) cut_s = j;
+            if (lbs[j] < pre_s) pre_s = lbs[j];
+        }
+    }
+
+    float min_lb = 1e9f, min_ub = 1e9f, min_lbs = 1e9f, min_contact = 1e9f;
+    for (int i = 0; i < n; i++) {
+        if (lb[i] < min_lb) min_lb = lb[i];
+        if (ub[i] < min_ub) min_ub = ub[i];
+        if (has_shadow) {
+            if (lbs[i] < min_lbs) min_lbs = lbs[i];
+            if (pr[i].part == 7 && lbs[i] < min_contact) min_contact = lbs[i];
+        }
+    }
+    /* Transparent when inside, rim and halo are 0 (D >= ow + 3.5 and D - ow >= aa / 2) and so is the shadow
+       (S >= 9, contact >= 8): shade_pixel then returns all zeros, which the cleared buffer already holds. */
+    int no_shadow = !has_shadow || min_lbs - 6.0f >= 9.0f + eps;  /* S >= 9 everywhere: its term is 0 */
+    int no_contact = !has_shadow || min_contact >= 8.0f + eps;
+    if (min_lb - k_max >= ow + 3.5f + aa + eps && no_shadow && no_contact) return 0;
+    /* D <= min d <= min ub: when that is below -aa / 2, inside == 1 exactly and the pixel is the body colour, so
+       D no longer matters, and a primitive with d < 0 always exists, so "nearest" is unused too. */
+    int need_d = min_ub > -0.5f * aa - eps;
+
+    float ub_d = 1e3f, ub_s = 1e3f;  /* D and S start at 1e3 in shade_pixel */
+    int keep = 0;
+    for (int i = 0; i < n; i++) {
+        const PrepPrim *q = &pr[i];
+        float k = q->k < 0.01f ? 0.0f : q->k;
+        int need = (need_d && i >= cut_d && lb[i] < ub_d + k + eps) || lb[i] < eps || q->part == 2
+                || ((q->part == 4 || q->part == 6) && lb[i] < 2.0f + eps)
+                || (q->part == 8 && lb[i] < aa + eps)
+                || (!no_shadow && i >= cut_s && lbs[i] < ub_s + 6.0f + eps)
+                || (!no_contact && q->part == 7 && lbs[i] < 8.0f + eps);
+        if (has_shadow && ubs[i] < ub_s) ub_s = ubs[i];
+        if (ub[i] < ub_d) ub_d = ub[i];
+        if (need) out[keep++] = *q;
+    }
+    return keep;
+}
+
 static inline uint32_t pack_bgra(f4 c) {
     uint32_t b = (uint32_t)(clampf(c.z, 0.0f, 1.0f) * 255.0f + 0.5f);
     uint32_t g = (uint32_t)(clampf(c.y, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -532,49 +625,80 @@ void render_character(
     float inv_s = 1.0f / scale;
     float aa = 1.3f * inv_s;
     uint32_t *dst = (uint32_t *)out_bgra;
+    int has_shadow = u.p3.x > 1e-4f;
+    float k_max = 0.0f;
+    for (int i = 0; i < prim_count; i++) {
+        if (prep[i].k >= 0.01f && prep[i].k > k_max) k_max = prep[i].k;
+    }
+
+    /* Tiles of TILE x TILE pixels, aligned with the 2x2 blocks below. Each draws with only the primitives
+       that can reach it (see tile_prims), so the output is identical to drawing every pixel with all of them. */
+    enum { TILE = 8 };
+    int tiles_x = (x1 - x0 + TILE - 1) / TILE;
+    int tiles = tiles_x * ((y1 - y0 + TILE - 1) / TILE);
+    float half = TILE * 0.5f * inv_s;
+    float r = sqrtf(2.0f) * half, rs = sqrtf(half * half + (2.1f * half) * (2.1f * half));
 
 #ifdef _OPENMP
-    #pragma omp parallel for schedule(dynamic, 4) num_threads(4) if ((y1 - y0) * (x1 - x0) > 4096)
+    int threads = __atomic_load_n(&render_threads, __ATOMIC_RELAXED);
+    double started = omp_get_wtime();
+    #pragma omp parallel for schedule(dynamic, 1) num_threads(threads) if (threads > 1 && tiles > 8)
 #endif
-    for (int y = y0; y < y1; y += 2) {
-        int has_y1 = (y + 1 < y1);
-        for (int x = x0; x < x1; x += 2) {
-            int has_x1 = (x + 1 < x1);
-            f4 c00 = shade_pixel((f2){ x + 0.5f, y + 0.5f }, &u, prep, prim_count, off_x, off_y, inv_s, aa);
-            f4 c10 = has_x1 ? shade_pixel((f2){ x + 1.5f, y + 0.5f }, &u, prep, prim_count, off_x, off_y, inv_s, aa) : c00;
-            f4 c01 = has_y1 ? shade_pixel((f2){ x + 0.5f, y + 1.5f }, &u, prep, prim_count, off_x, off_y, inv_s, aa) : c00;
-            f4 c11 = (has_x1 && has_y1) ? shade_pixel((f2){ x + 1.5f, y + 1.5f }, &u, prep, prim_count, off_x, off_y, inv_s, aa) : c00;
+    for (int ti = 0; ti < tiles; ti++) {
+        int tx = x0 + (ti % tiles_x) * TILE;
+        int ty = y0 + (ti / tiles_x) * TILE;
+        int tx1 = tx + TILE < x1 ? tx + TILE : x1;
+        int ty1 = ty + TILE < y1 ? ty + TILE : y1;
+        PrepPrim tp[MAX_PRIMS];
+        float cx = (tx + TILE * 0.5f) * inv_s + off_x;
+        float cy = (u.view.y - (ty + TILE * 0.5f)) * inv_s + off_y;
+        int tn = tile_prims(prep, prim_count, cx, cy, r, rs, k_max, u.p1.y, aa, has_shadow, tp);
+        if (tn == 0) continue;
+        for (int y = ty; y < ty1; y += 2) {
+            int has_y1 = (y + 1 < y1);
+            for (int x = tx; x < tx1; x += 2) {
+                int has_x1 = (x + 1 < x1);
+                f4 c00 = shade_pixel((f2){ x + 0.5f, y + 0.5f }, &u, tp, tn, off_x, off_y, inv_s, aa);
+                f4 c10 = has_x1 ? shade_pixel((f2){ x + 1.5f, y + 0.5f }, &u, tp, tn, off_x, off_y, inv_s, aa) : c00;
+                f4 c01 = has_y1 ? shade_pixel((f2){ x + 0.5f, y + 1.5f }, &u, tp, tn, off_x, off_y, inv_s, aa) : c00;
+                f4 c11 = (has_x1 && has_y1) ? shade_pixel((f2){ x + 1.5f, y + 1.5f }, &u, tp, tn, off_x, off_y, inv_s, aa) : c00;
 
-            float er = fabsf(c10.x - c00.x) + fabsf(c01.x - c00.x);
-            float eg = fabsf(c10.y - c00.y) + fabsf(c01.y - c00.y);
-            float eb = fabsf(c10.z - c00.z) + fabsf(c01.z - c00.z);
-            float emax = er > eg ? (er > eb ? er : eb) : (eg > eb ? eg : eb);
+                float er = fabsf(c10.x - c00.x) + fabsf(c01.x - c00.x);
+                float eg = fabsf(c10.y - c00.y) + fabsf(c01.y - c00.y);
+                float eb = fabsf(c10.z - c00.z) + fabsf(c01.z - c00.z);
+                float emax = er > eg ? (er > eb ? er : eb) : (eg > eb ? eg : eb);
 
-            if (emax >= 0.06f) {
-                int coords[4][2] = { {x, y}, {x+1, y}, {x, y+1}, {x+1, y+1} };
-                int valid[4] = { 1, has_x1, has_y1, has_x1 && has_y1 };
-                for (int q = 0; q < 4; q++) {
-                    if (!valid[q]) continue;
-                    float px = coords[q][0] + 0.5f;
-                    float py = coords[q][1] + 0.5f;
-                    f4 s0 = shade_pixel((f2){ px - 0.125f, py - 0.375f }, &u, prep, prim_count, off_x, off_y, inv_s, aa);
-                    f4 s1 = shade_pixel((f2){ px + 0.375f, py - 0.125f }, &u, prep, prim_count, off_x, off_y, inv_s, aa);
-                    f4 s2 = shade_pixel((f2){ px - 0.375f, py + 0.125f }, &u, prep, prim_count, off_x, off_y, inv_s, aa);
-                    f4 s3 = shade_pixel((f2){ px + 0.125f, py + 0.375f }, &u, prep, prim_count, off_x, off_y, inv_s, aa);
-                    f4 avg = { (s0.x + s1.x + s2.x + s3.x) * 0.25f,
-                               (s0.y + s1.y + s2.y + s3.y) * 0.25f,
-                               (s0.z + s1.z + s2.z + s3.z) * 0.25f,
-                               (s0.w + s1.w + s2.w + s3.w) * 0.25f };
-                    dst[coords[q][1] * width + coords[q][0]] = pack_bgra(avg);
+                if (emax >= 0.06f) {
+                    int coords[4][2] = { {x, y}, {x+1, y}, {x, y+1}, {x+1, y+1} };
+                    int valid[4] = { 1, has_x1, has_y1, has_x1 && has_y1 };
+                    for (int q = 0; q < 4; q++) {
+                        if (!valid[q]) continue;
+                        float px = coords[q][0] + 0.5f;
+                        float py = coords[q][1] + 0.5f;
+                        f4 s0 = shade_pixel((f2){ px - 0.125f, py - 0.375f }, &u, tp, tn, off_x, off_y, inv_s, aa);
+                        f4 s1 = shade_pixel((f2){ px + 0.375f, py - 0.125f }, &u, tp, tn, off_x, off_y, inv_s, aa);
+                        f4 s2 = shade_pixel((f2){ px - 0.375f, py + 0.125f }, &u, tp, tn, off_x, off_y, inv_s, aa);
+                        f4 s3 = shade_pixel((f2){ px + 0.125f, py + 0.375f }, &u, tp, tn, off_x, off_y, inv_s, aa);
+                        f4 avg = { (s0.x + s1.x + s2.x + s3.x) * 0.25f,
+                                   (s0.y + s1.y + s2.y + s3.y) * 0.25f,
+                                   (s0.z + s1.z + s2.z + s3.z) * 0.25f,
+                                   (s0.w + s1.w + s2.w + s3.w) * 0.25f };
+                        dst[coords[q][1] * width + coords[q][0]] = pack_bgra(avg);
+                    }
+                } else {
+                    dst[y * width + x] = pack_bgra(c00);
+                    if (has_x1) dst[y * width + (x + 1)] = pack_bgra(c10);
+                    if (has_y1) dst[(y + 1) * width + x] = pack_bgra(c01);
+                    if (has_x1 && has_y1) dst[(y + 1) * width + (x + 1)] = pack_bgra(c11);
                 }
-            } else {
-                dst[y * width + x] = pack_bgra(c00);
-                if (has_x1) dst[y * width + (x + 1)] = pack_bgra(c10);
-                if (has_y1) dst[(y + 1) * width + x] = pack_bgra(c01);
-                if (has_x1 && has_y1) dst[(y + 1) * width + (x + 1)] = pack_bgra(c11);
             }
         }
     }
+#ifdef _OPENMP
+    double ms = (omp_get_wtime() - started) * 1000.0;
+    if (ms > 11.0 && threads < 4) __atomic_store_n(&render_threads, threads * 2, __ATOMIC_RELAXED);
+    else if (ms < 4.0 && threads > 1) __atomic_store_n(&render_threads, threads / 2, __ATOMIC_RELAXED);
+#endif
 }
 
 void render_sparks(
