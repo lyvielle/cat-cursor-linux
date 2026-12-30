@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           cat-cursor
-Version:        1.4.0
+Version:        1.4.1
 Release:        1%{?dist}
 Summary:        Animated character that chases your mouse pointer
 
@@ -66,6 +66,9 @@ udevadm control --reload-rules >/dev/null 2>&1 || :
 %{_prefix}/lib/udev/rules.d/72-cat-cursor-pointer.rules
 
 %changelog
+* Tue Dec 29 2026 lyvielle <124524827+lyvielle@users.noreply.github.com> - 1.4.1-1
+- GNOME: the top bar stays visible while Cat Cursor runs
+
 * Sun Dec 27 2026 lyvielle <124524827+lyvielle@users.noreply.github.com> - 1.4.0-1
 - Cat Cursor 1.4 for Linux: languages, toys, play move, the two new settings designs, your own pointer picture
 - GNOME on Wayland (with a small GNOME Shell extension), Hyprland through its socket, any Wayland desktop through XWayland

@@ -38,7 +38,7 @@ def run_logic_tests() -> bool:
             print(f"  PASS  {name}")
         else:
             ok = False
-            print(f"  FAIL  {name}" + (f" — {detail}" if detail else ""))
+            print(f"  FAIL  {name}" + (f": {detail}" if detail else ""))
 
     # 1. All 18 built-in characters render non-empty images
     rendered_ok = True
