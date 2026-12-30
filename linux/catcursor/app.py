@@ -29,6 +29,8 @@ class CatCursorApp:
     def __init__(self, qt_app: QApplication, background: bool = False, cursor_tab: bool = False) -> None:
         self.qt_app = qt_app
         self.model = Model()
+        # Before the first frame picks a renderer; the environment variable still wins
+        os.environ.setdefault("CATCURSOR_RENDERER", "auto" if self.model.set.gpu else "cpu")
         self.overlay = OverlayWindow(self.model)
         self.studio: Optional[StudioWindow] = None
         self._cursor_tab = cursor_tab

@@ -204,6 +204,10 @@ _LINUX = {
     "pointer.tip": "It clicks with its top-left corner",
     "pointer.pick": "Pick a pointer picture. A PNG with a transparent background looks best.",
     "cursor.session": "Linux session: {name}",
+    "cursor.gpu": "Draw with the graphics card",
+    "cursor.gpuNote": "Uses much less processor time. Changes apply after restarting Cat Cursor.",
+    "cursor.drawsGpu": "Drawing with: {name}",
+    "cursor.drawsCpu": "Drawing with: the processor",
     "cursor.shortcutKde": "{keys} turns the cat on or off from anywhere (KDE Plasma).",
 }
 

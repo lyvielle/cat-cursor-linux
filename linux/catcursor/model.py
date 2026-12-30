@@ -40,6 +40,7 @@ class Settings:
     language: str = ""  # "" follows the computer
     look: str = "yarn"  # how the settings look: "yarn" or "parts"
     toy: str = "yarn"  # what it plays with when left alone
+    gpu: bool = True  # draw with the graphics card when it works; read once at start
 
     def to_json(self) -> dict:
         return {
@@ -58,6 +59,7 @@ class Settings:
             "language": self.language,
             "look": self.look,
             "toy": self.toy,
+            "gpu": self.gpu,
         }
 
     @classmethod
@@ -78,6 +80,7 @@ class Settings:
             language=str(d.get("language", ""))[:80],
             look="parts" if d.get("look") == "parts" else "yarn",
             toy=Plaything.read(d.get("toy", "yarn")).value,
+            gpu=bool(d.get("gpu", True)),
         )
         s.size = max(36.0, min(150.0, s.size))
         s.opacity = max(0.3, min(1.0, s.opacity))

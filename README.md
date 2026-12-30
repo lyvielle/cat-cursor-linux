@@ -134,6 +134,8 @@ The settings come in two designs, red yarn and golden cat parts. Switch between 
 
 ### Choosing a renderer
 
+Cat Cursor draws with the graphics card when it can. To use the processor instead, turn off **Draw with the graphics card** in the Cursor tab and restart Cat Cursor. The variable below overrides that switch.
+
 Quit any running copy before starting a new one. The choice applies to the whole process, including Studio and thumbnail rendering.
 
 ```sh

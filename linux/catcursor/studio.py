@@ -1083,6 +1083,17 @@ class StudioWindow(QMainWindow):
         self._line()
         self._check(L("cursor.login"), lambda: self.model.at_login, lambda v: setattr(self.model, "at_login", v))
         self._line()
+        self._check(L("cursor.gpu"), lambda: self.model.set.gpu, lambda v: self.model.update_setting("gpu", v))
+        self._note(L("cursor.gpuNote"))
+        draws = self._note("")
+
+        def drawn(_s: Style) -> None:
+            r = Renderer.shared()
+            draws.setVisible(r.decided)
+            draws.setText(L("cursor.drawsGpu", name=r.in_use) if r.in_use else L("cursor.drawsCpu"))
+
+        self._updates.append(drawn)
+        self._line()
         h = QLabel(L("cursor.reactsTitle"))
         h.setStyleSheet("font-size: 12.5px; font-weight: 700;")
         self._side.addWidget(h)

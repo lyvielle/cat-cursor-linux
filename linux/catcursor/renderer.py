@@ -59,6 +59,8 @@ class Renderer:
     def __init__(self) -> None:
         self._mode = os.environ.get("CATCURSOR_RENDERER", "auto").strip().lower()
         self._gpu = None
+        self.in_use = ""  # what draws, once known: the graphics card's name or "" for the processor
+        self.decided = False
         self._pending = self._mode != "cpu"
         if not self._pending:
             self._fallback("forced by CATCURSOR_RENDERER")
@@ -96,6 +98,7 @@ class Renderer:
     def _fallback(self, reason) -> None:
         self._pending = False
         self._gpu = None
+        self.in_use, self.decided = "", True
         print(f"Cat Cursor renderer: CPU ({reason})", file=sys.stderr)
 
     def _backend(self):
@@ -115,6 +118,8 @@ class Renderer:
                 from .gpu import GpuRenderer
 
                 self._gpu = GpuRenderer()
+                # Keep the card's name: "AMD Radeon RX 9070 XT (radeonsi, ...), OpenGL ...", "NVIDIA GeForce RTX 4070/PCIe/SSE2, ..."
+                self.in_use, self.decided = self._gpu.description.partition(" (")[0].partition(", OpenGL")[0].partition("/PCIe")[0], True
                 print(f"Cat Cursor renderer: GPU ({self._mode}, {app.platformName()}, "
                       f"{self._gpu.description})", file=sys.stderr)
             except Exception as exc:
