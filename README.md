@@ -1,4 +1,4 @@
-![Cat Cursor for Linux: a cat, a fox, a bunny, a bear and a puppy run after the mouse pointer, then paw at it, talk, play and sleep](docs/banner.webp)
+![Cat Cursor for Linux: a cat, a fox, a bunny, a bear, a puppy and a duck run in, then paw, peck, talk, play and sleep](docs/banner.webp)
 
 # Cat Cursor for Linux
 
@@ -84,7 +84,9 @@ There's also a ball of yarn to throw around the screen, in the icon's menu.
 
 ## Characters
 
-![The 12 characters: Midnight, Marmalade, Tuxedo, Calico, Siamese, Smoke, Fox, Bunny, Bear, Puppy, Santa Paws and Emoji](docs/characters.png)
+![The 13 characters: Midnight, Marmalade, Tuxedo, Calico, Siamese, Smoke, Fox, Bunny, Bear, Puppy, Duck, Santa Paws and Emoji](docs/characters.png)
+
+![A white duck with a backwards baseball cap in front of cream and pink rays. It pecks, quacks and dances. The text says: The Linux edition duck pet](docs/duck.webp)
 
 Six superheroes wait at the end of the **Styles** row. Move fast or click to see their powers.
 
