@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           cat-cursor
-Version:        1.5.0
+Version:        1.5.1
 Release:        1%{?dist}
 Summary:        Animated character that chases your mouse pointer
 
@@ -66,6 +66,10 @@ udevadm control --reload-rules >/dev/null 2>&1 || :
 %{_prefix}/lib/udev/rules.d/72-cat-cursor-pointer.rules
 
 %changelog
+* Wed Dec 30 2026 lyvielle <124524827+lyvielle@users.noreply.github.com> - 1.5.1-1
+- Drawing with the processor uses about a quarter of the processor time
+- Smooth animation while the cat lies down to sleep
+
 * Wed Dec 30 2026 lyvielle <124524827+lyvielle@users.noreply.github.com> - 1.5.0-1
 - Draws with the graphics card when it can, with a switch in the Cursor tab to use the processor
 
