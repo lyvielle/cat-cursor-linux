@@ -50,7 +50,7 @@ class Sounds:
         return cls._instance
 
     def _name_for(self, act: Act, animal: Animal) -> Optional[str]:
-        if act is Act.MEOW:
+        if act is Act.MEOW or (act is Act.PURR and animal is Animal.DUCK):  # ducks don't purr, they quack
             return f"voice-{animal.value}"
         name = {Act.LEFT_PAW: "tap", Act.RIGHT_PAW: "tap2", Act.BOTH_PAWS: "tap2",
                 Act.ROLL: "roll", Act.PURR: "purr", Act.FALL: "fall"}.get(act)
