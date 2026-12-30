@@ -28,6 +28,6 @@ You can also give the file to an AI such as Claude and ask it to translate the r
 
 ## Share it
 
-Open a pull request that adds your file here, named after its code, such as `de.json`. Or [open an issue](https://github.com/brocketdesign/cat-cursor/issues/new) and drop the file in. `python3 Languages/check.py` finds mistakes, and GitHub runs it for you.
+Open a pull request that adds your file here, named after its code, such as `de.json`. Or [open an issue](https://github.com/lyvielle/cat-cursor-linux/issues/new) and drop the file in. `python3 Languages/check.py` finds mistakes, and GitHub runs it for you.
 
 简体中文 is based on the translation by [ed20000](https://github.com/ed20000).
