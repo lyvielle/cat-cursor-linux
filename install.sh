@@ -34,6 +34,9 @@ Install the .rpm from $REPO/releases/latest with: rpm-ostree install ./cat-curso
             $SUDO apt-get install -y python3 python3-evdev qt6-wayland layer-shell-qt gcc libc6-dev libgomp1 \
                 python3-pyside6.qtcore python3-pyside6.qtgui python3-pyside6.qtwidgets python3-pyside6.qtnetwork \
                 python3-pyside6.qtdbus python3-pyside6.qtmultimedia
+            if apt-cache show python3-pyside6.qtopengl >/dev/null 2>&1; then
+                $SUDO apt-get install -y python3-pyside6.qtopengl || say "QtOpenGL unavailable, using CPU rendering"
+            fi
         else
             PIP=1  # the Qt that comes with PySide6 from PyPI needs these (most desktops have them already)
             $SUDO apt-get install -y python3 python3-venv python3-evdev gcc libc6-dev libgomp1 libglib2.0-0 \

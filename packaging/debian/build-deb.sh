@@ -25,7 +25,7 @@ Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: python3 (>= 3.10), python3-pyside6.qtcore, python3-pyside6.qtgui, python3-pyside6.qtwidgets,
  python3-pyside6.qtnetwork, python3-pyside6.qtdbus, python3-pyside6.qtmultimedia, python3-evdev,
  qt6-wayland, layer-shell-qt, libgomp1, libc6
-Recommends: wireplumber
+Recommends: wireplumber, python3-pyside6.qtopengl
 Section: x11
 Priority: optional
 Homepage: https://github.com/lyvielle/cat-cursor-linux

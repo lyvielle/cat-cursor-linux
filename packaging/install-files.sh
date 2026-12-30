@@ -20,7 +20,7 @@ sed "1s|.*|#!$py|" "$src/linux/cat-cursor" > "$app/cat-cursor"
 chmod 755 "$app/cat-cursor"
 ln -sf ../share/cat-cursor/cat-cursor "$dest$prefix/bin/cat-cursor"
 
-# The characters are drawn on the CPU by this small C library (OpenMP spreads it over 4 cores)
+# Native fallback renderer and Wayland idle detection
 gcc ${CFLAGS:--O2} ${LDFLAGS:-} -O3 -fopenmp -shared -fPIC "$src/linux/catcursor/_shader.c" "$src/linux/catcursor/_wlidle.c" \
     -lm -ldl -lpthread -o "$dest$prefix/lib/cat-cursor/_catshader.so"
 

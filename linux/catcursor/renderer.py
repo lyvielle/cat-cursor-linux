@@ -1,17 +1,19 @@
-"""Native SDF shader bridge: loads _catshader.so and renders character & spark QImages."""
+"""Shared character and spark renderer with a native CPU fallback."""
 
 from __future__ import annotations
 
 import ctypes
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QThread
+from PySide6.QtGui import QGuiApplication, QImage
 
-from .rig import CANVAS_H, CANVAS_W, RigFrame
+from .rig import RigFrame
 
 
 def _find_or_build_lib() -> ctypes.CDLL:
@@ -55,6 +57,13 @@ class Renderer:
     _instance: Optional[Renderer] = None
 
     def __init__(self) -> None:
+        self._mode = os.environ.get("CATCURSOR_RENDERER", "auto").strip().lower()
+        self._gpu = None
+        self._pending = self._mode != "cpu"
+        if not self._pending:
+            self._fallback("forced by CATCURSOR_RENDERER")
+        elif self._mode not in ("auto", "gpu"):
+            self._fallback("invalid CATCURSOR_RENDERER (use auto, cpu or gpu)")
         self._lib = _find_or_build_lib()
         self._render_char = self._lib.render_character
         self._render_char.argtypes = [
@@ -84,6 +93,34 @@ class Renderer:
         ]
         self._render_sparks.restype = None
 
+    def _fallback(self, reason) -> None:
+        self._pending = False
+        self._gpu = None
+        print(f"Cat Cursor renderer: CPU ({reason})", file=sys.stderr)
+
+    def _backend(self):
+        if not self._pending and self._gpu is None:
+            return None
+        # The idle monitor can load the native library before the first frame.
+        # Workers and callers without a GUI must never touch a GUI thread context.
+        app = QGuiApplication.instance()
+        if not isinstance(app, QGuiApplication) or QThread.currentThread() != app.thread():
+            return None
+        if self._pending:
+            self._pending = False
+            if app.platformName() in ("offscreen", "minimal"):
+                self._fallback(f"Qt {app.platformName()}")
+                return None
+            try:
+                from .gpu import GpuRenderer
+
+                self._gpu = GpuRenderer()
+                print(f"Cat Cursor renderer: GPU ({self._mode}, {app.platformName()}, "
+                      f"{self._gpu.description})", file=sys.stderr)
+            except Exception as exc:
+                self._fallback(exc)
+        return self._gpu
+
     @classmethod
     def shared(cls) -> Renderer:
         if cls._instance is None:
@@ -101,6 +138,11 @@ class Renderer:
     ) -> QImage:
         width = max(1, int(width))
         height = max(1, int(height))
+        if frame.prim_count > 0 and (gpu := self._backend()) is not None:
+            try:
+                return gpu.render_character(frame, width, height, scale, off_x, off_y)
+            except Exception as exc:
+                self._fallback(exc)
         buf = bytearray(width * height * 4)
         if frame.prim_count > 0:
             u_arr = (ctypes.c_float * 64)(*frame.uniforms)
@@ -127,8 +169,13 @@ class Renderer:
     ) -> QImage:
         width = max(1, int(width))
         height = max(1, int(height))
-        buf = bytearray(width * height * 4)
         count = len(sparks) // 12
+        if count and view_w > 0 and view_h > 0 and (gpu := self._backend()) is not None:
+            try:
+                return gpu.render_sparks(sparks, view_x, view_y, view_w, view_h, width, height)
+            except Exception as exc:
+                self._fallback(exc)
+        buf = bytearray(width * height * 4)
         if count > 0:
             s_arr = (ctypes.c_float * len(sparks))(*sparks)
             out_ptr = (ctypes.c_uint8 * len(buf)).from_buffer(buf)
