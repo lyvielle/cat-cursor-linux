@@ -1,6 +1,5 @@
 name: Languages
 on:
-  push: { paths: ['Languages/**'] }
   pull_request: { paths: ['Languages/**'] }
 permissions:
   contents: read
