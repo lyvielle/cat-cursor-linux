@@ -113,6 +113,19 @@ The app speaks English, 简体中文, Français, 日本語 and Español. Click t
 | Cinnamon, Xfce, MATE, Budgie, i3 and other X11 desktops | Yes | |
 | Sway, niri, river, COSMIC and other Wayland desktops | Mostly | The cat can drift away from the pointer. Push the pointer into a corner of the screen to line them up again. |
 
+### Gaming mice that also act as a keyboard
+
+Some gaming mice, such as the Logitech G604, tell Linux that they are a keyboard too. Cat Cursor's rule leaves keyboards out, so the cat doesn't react to clicks and scrolling with them. For the G604 you can add this rule yourself:
+
+```sh
+echo 'SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_MOUSE}=="1", ENV{ID_INPUT_KEYBOARD}=="1", ENV{ID_VENDOR_ID}=="046d", ENV{ID_MODEL_ID}=="c539", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/72-cat-cursor-g604.rules
+sudo udevadm control --reload-rules
+```
+
+Then unplug the mouse's receiver, plug it back in and restart Cat Cursor.
+
+**Know what this allows:** every program you run can then read this mouse, including keys sent by its extra buttons. The rule is for the receiver, so it can also cover other Logitech devices that use the same one. Cat Cursor itself only looks at mouse buttons, movement and scrolling. To undo it, delete the file and plug the receiver in again.
+
 ## Privacy
 
 Cat Cursor never goes online and never sees what you type. Besides the app, it installs:
