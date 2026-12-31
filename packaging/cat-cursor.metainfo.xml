@@ -24,6 +24,11 @@
     <binary>cat-cursor</binary>
   </provides>
   <releases>
+    <release version="1.6.1" date="2026-12-31">
+      <description>
+        <p>Runs natively on KDE Plasma Wayland on Ubuntu 26.04, finds the pointer when started over ssh or as a service, and accepts gaming mice that also act as a keyboard.</p>
+      </description>
+    </release>
     <release version="1.6.0" date="2026-12-30">
       <description>
         <p>A new duck character that pecks at the pointer and quacks, and a baseball cap for every animal.</p>

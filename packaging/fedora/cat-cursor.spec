@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           cat-cursor
-Version:        1.6.0
+Version:        1.6.1
 Release:        1%{?dist}
 Summary:        Animated character that chases your mouse pointer
 
@@ -66,6 +66,9 @@ udevadm control --reload-rules >/dev/null 2>&1 || :
 %{_prefix}/lib/udev/rules.d/72-cat-cursor-pointer.rules
 
 %changelog
+* Thu Dec 31 2026 lyvielle <124524827+lyvielle@users.noreply.github.com> - 1.6.1-1
+- Find KWin without session variables, accept gaming mice that also act as a keyboard
+
 * Wed Dec 30 2026 lyvielle <124524827+lyvielle@users.noreply.github.com> - 1.6.0-1
 - New duck character with its own moves and sounds
 - Baseball cap for every animal
