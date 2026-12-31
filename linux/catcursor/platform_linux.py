@@ -29,11 +29,6 @@ def is_wayland() -> bool:
     return os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY"))
 
 
-def is_kde() -> bool:
-    desk = (os.environ.get("XDG_CURRENT_DESKTOP", "") + " " + os.environ.get("DESKTOP_SESSION", "")).lower()
-    return "kde" in desk or "plasma" in desk
-
-
 def wayland_session() -> bool:
     """The session, not the Qt platform: on GNOME the app runs through XWayland inside a Wayland session."""
     return os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY"))
@@ -49,20 +44,17 @@ def xwayland() -> bool:
 
 def needs_xwayland() -> bool:
     """Wayland sessions where no layer-shell overlay can be made, so the overlay is an X11 window through XWayland:
-    GNOME (no layer-shell), no layer-shell-qt for Qt 6, or PySide6 from pip, whose own Qt can't load the system's."""
+    GNOME (no layer-shell), no or too old layer-shell-qt for Qt 6, or PySide6 from pip, whose own Qt can't load the system's."""
     if not (wayland_session() and os.environ.get("DISPLAY")):
         return False
     if is_gnome():
         return True
     import PySide6
 
-    if (Path(PySide6.__file__).parent / "Qt" / "lib").is_dir():
+    # Debian and Ubuntu packages have this folder too, but without Qt's libraries in it
+    if any((Path(PySide6.__file__).parent / "Qt" / "lib").glob("libQt6Core.so*")):
         return True
-    try:
-        ctypes.CDLL("libLayerShellQtInterface.so.6")
-    except OSError:
-        return True
-    return False
+    return LayerShellHelper._load() is None
 
 
 class LayerShellHelper:
@@ -115,9 +107,6 @@ class LayerShellHelper:
             lib._ZN12LayerShellQt6Window9setScreenEP7QScreen.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
             lib._ZN12LayerShellQt6Window9setScreenEP7QScreen.restype = None
 
-            lib._ZN12LayerShellQt6Window22setScreenConfigurationENS0_19ScreenConfigurationE.argtypes = [ctypes.c_void_p, ctypes.c_int]
-            lib._ZN12LayerShellQt6Window22setScreenConfigurationENS0_19ScreenConfigurationE.restype = None
-
             cls._lib = lib
         except Exception:
             cls._lib = None
@@ -143,7 +132,6 @@ class LayerShellHelper:
             if screen is not None:
                 scr_ptr = shiboken6.getCppPointer(screen)[0]
                 if scr_ptr:
-                    lib._ZN12LayerShellQt6Window22setScreenConfigurationENS0_19ScreenConfigurationE(ctypes.c_void_p(ls_win), 0)
                     lib._ZN12LayerShellQt6Window9setScreenEP7QScreen(ctypes.c_void_p(ls_win), ctypes.c_void_p(scr_ptr))
             lib._ZN12LayerShellQt6Window8setLayerENS0_5LayerE(ctypes.c_void_p(ls_win), cls.LAYER_OVERLAY)
             lib._ZN12LayerShellQt6Window10setAnchorsE6QFlagsINS0_6AnchorEE(ctypes.c_void_p(ls_win), cls.ANCHOR_ALL)
@@ -204,13 +192,18 @@ class _KWinWaylandBridge:
         return self._active
 
     def start(self) -> bool:
-        if not is_wayland() or not is_kde():
+        if not is_wayland():
             return False
         try:
             from PySide6.QtDBus import QDBusConnection, QDBusInterface
 
             bus = QDBusConnection.sessionBus()
             if not bus.isConnected():
+                return False
+
+            # Ask for KWin itself: the session variables are missing when started over ssh or as a service
+            iface = QDBusInterface("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", bus)
+            if not iface.isValid():
                 return False
 
             bus.registerService(self.SERVICE)
@@ -220,10 +213,6 @@ class _KWinWaylandBridge:
                 self._receiver,
                 QDBusConnection.RegisterOption.ExportAllSlots,
             )
-
-            iface = QDBusInterface("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", bus)
-            if not iface.isValid():
-                return False
 
             iface.call("unloadScript", self.SCRIPT_NAME)
 
@@ -401,7 +390,7 @@ class _AppLaunchMonitor(QObject):
 
 class _EvdevMouseListener:
     """Pointer-only evdev listener for global clicks, right-clicks, drag holds, and standard/hi-res scroll wheel.
-    Explicitly rejects any keyboard device (KEY_A) and hotplug-rescans for mice."""
+    Rejects keyboards and hotplug-rescans for mice."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -420,7 +409,17 @@ class _EvdevMouseListener:
         self._rel_dy = 0.0
 
     @staticmethod
-    def _open_pointer_devices():
+    def _is_pointer(keys: set, rels: set, abss: set) -> bool:
+        from evdev import ecodes as e
+
+        if e.BTN_LEFT not in keys or not (e.REL_X in rels or e.REL_WHEEL in rels or e.ABS_X in abss):
+            return False
+        # Some gaming mice (Logitech G604) also list every keyboard key: with those it must be a full wheel mouse.
+        # _loop only looks at mouse buttons and movement, never at other keys.
+        return e.KEY_A not in keys or ({e.REL_X, e.REL_Y, e.REL_WHEEL} <= rels and {e.BTN_RIGHT, e.BTN_MIDDLE} <= keys)
+
+    @classmethod
+    def _open_pointer_devices(cls):
         import evdev
         from evdev import ecodes
 
@@ -434,13 +433,7 @@ class _EvdevMouseListener:
                 keys = set(caps.get(ecodes.EV_KEY, []))
                 rels = set(caps.get(ecodes.EV_REL, []))
                 abss = {a[0] if isinstance(a, tuple) else a for a in caps.get(ecodes.EV_ABS, [])}
-                # Strictly pointer devices only: must have BTN_LEFT, pointer axes, and NEVER keyboard letter keys
-                is_pointer = (
-                    ecodes.BTN_LEFT in keys
-                    and ecodes.KEY_A not in keys
-                    and (ecodes.REL_X in rels or ecodes.REL_WHEEL in rels or ecodes.ABS_X in abss)
-                )
-                if is_pointer:
+                if cls._is_pointer(keys, rels, abss):
                     has_hi_res = (rel_wheel_hi in rels) or (rel_hwheel_hi in rels)
                     devices.append((dev, has_hi_res))
                 else:
