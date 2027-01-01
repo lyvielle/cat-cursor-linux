@@ -111,7 +111,9 @@ The app speaks English, 简体中文, Français, 日本語 and Español. Click t
 | GNOME 45 to 52 | Yes | Log out and back in once after installing |
 | Hyprland | Yes | |
 | Cinnamon, Xfce, MATE, Budgie, i3 and other X11 desktops | Yes | |
-| Sway, niri, river, COSMIC and other Wayland desktops | Mostly | The cat can drift away from the pointer. Push the pointer into a corner of the screen to line them up again. |
+| niri 26.12 or newer | Yes | The regular arrow stays visible next to the cat |
+| Sway 1.12 or newer | Yes | |
+| river, COSMIC and other Wayland desktops | Mostly | The cat can drift away from the pointer. Push the pointer into a corner of the screen to line them up again. |
 
 ### Gaming mice that also act as a keyboard
 
