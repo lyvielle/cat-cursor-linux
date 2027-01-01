@@ -401,7 +401,14 @@ class OverlayWindow(QObject):
 
         vx, vy, vw, vh = self._virtual_bounds()
         m = self.tracker.sample(vx, vy, vw, vh)
+        pointer_busy = (
+            (m.left_clicks + m.right_clicks + m.other_clicks) > 0
+            or m.left or m.right or m.other
+            or m.scroll != 0.0
+        )
         m.typed = self.tracker.poll_typing_pulse(self.follower.idle)
+        if pointer_busy:
+            m.typed = False
         self._last_mouse = m
 
         k = self.model.set.size / 100.0
@@ -415,7 +422,7 @@ class OverlayWindow(QObject):
             self.model.sound(self.follower.cue)
 
         # Step aside while typing (privacy-safe idle reset detection)
-        if not self.model.set.hide_typing:
+        if not self.model.set.hide_typing or pointer_busy:
             self._typing_hidden = False
         elif m.typed:
             self._typing_hidden = True

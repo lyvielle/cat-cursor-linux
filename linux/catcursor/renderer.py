@@ -27,9 +27,10 @@ def _find_or_build_lib() -> ctypes.CDLL:
     if installed.is_file():
         return ctypes.CDLL(str(installed))
 
-    # A checkout: build _shader.c + _wlidle.c next to them (or in the cache), again whenever they change
+    # A checkout: build _shader.c + _wlidle.c + _wlcursor.c next to them (or in the cache), again whenever they change
     src = here / "_shader.c"
     idle_src = here / "_wlidle.c"
+    cursor_src = here / "_wlcursor.c"
     if not src.is_file():
         raise RuntimeError(f"Missing native shader library and source: {src}")
     target = here / "_catshader.so"
@@ -37,10 +38,18 @@ def _find_or_build_lib() -> ctypes.CDLL:
         cache_dir = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "cat-cursor"
         cache_dir.mkdir(parents=True, exist_ok=True)
         target = cache_dir / "_catshader.so"
-    newest = max(src.stat().st_mtime, idle_src.stat().st_mtime if idle_src.is_file() else 0.0)
+    newest = max(
+        src.stat().st_mtime,
+        idle_src.stat().st_mtime if idle_src.is_file() else 0.0,
+        cursor_src.stat().st_mtime if cursor_src.is_file() else 0.0,
+    )
     if not target.is_file() or target.stat().st_mtime < newest:
         tmp = target.with_suffix(".so.tmp")
-        sources = [str(src)] + ([str(idle_src)] if idle_src.is_file() else [])
+        sources = [str(src)]
+        if idle_src.is_file():
+            sources.append(str(idle_src))
+        if cursor_src.is_file():
+            sources.append(str(cursor_src))
         subprocess.run(
             ["gcc", "-O3", "-fopenmp", "-shared", "-fPIC", *sources, "-lm", "-ldl", "-lpthread", "-o", str(tmp)],
             check=True,
