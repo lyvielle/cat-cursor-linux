@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           cat-cursor
-Version:        1.6.1
+Version:        1.7.0
 Release:        1%{?dist}
 Summary:        Animated character that chases your mouse pointer
 
@@ -66,6 +66,11 @@ udevadm control --reload-rules >/dev/null 2>&1 || :
 %{_prefix}/lib/udev/rules.d/72-cat-cursor-pointer.rules
 
 %changelog
+* Fri Jan 01 2027 lyvielle <124524827+lyvielle@users.noreply.github.com> - 1.7.0-1
+- Exact pointer position on niri and Sway
+- Reacts to touchpad taps and scrolling
+- The cat no longer hides as if you were typing after a click
+
 * Thu Dec 31 2026 lyvielle <124524827+lyvielle@users.noreply.github.com> - 1.6.1-1
 - Find KWin without session variables, accept gaming mice that also act as a keyboard
 

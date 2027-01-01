@@ -24,6 +24,11 @@
     <binary>cat-cursor</binary>
   </provides>
   <releases>
+    <release version="1.7.0" date="2027-01-01">
+      <description>
+        <p>Follows the pointer exactly on niri and Sway, and reacts to touchpad taps and scrolling.</p>
+      </description>
+    </release>
     <release version="1.6.1" date="2026-12-31">
       <description>
         <p>Runs natively on KDE Plasma Wayland on Ubuntu 26.04, finds the pointer when started over ssh or as a service, and accepts gaming mice that also act as a keyboard.</p>
