@@ -32,6 +32,8 @@ def is_wayland() -> bool:
 def is_niri() -> bool:
     desk = (os.environ.get("XDG_CURRENT_DESKTOP", "") + " " + os.environ.get("DESKTOP_SESSION", "")).lower()
     return bool(os.environ.get("NIRI_SOCKET")) or "niri" in desk
+
+
 def wayland_session() -> bool:
     """The session, not the Qt platform: on GNOME the app runs through XWayland inside a Wayland session."""
     return os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY"))
@@ -1377,6 +1379,7 @@ class PointerTracker:
         self._busy_until: float = 0.0
         self._menu_open: bool = False
         self._last_pointer_activity: float = 0.0
+        self._last_click: dict[str, float] = {}
         self._debug_pointer: bool = os.environ.get("CATCURSOR_DEBUG") == "1"
         self._last_debug_t: float = 0.0
 
@@ -1523,6 +1526,14 @@ class PointerTracker:
             m.right_clicks = max(m.right_clicks, rc)
             m.other_clicks = max(m.other_clicks, oc)
             m.scroll += sc
+            if self._x11.active:  # X11 and evdev report the same click, sometimes one frame apart
+                now = time.monotonic()
+                for button in ("left_clicks", "right_clicks", "other_clicks"):
+                    if getattr(m, button):
+                        if now - self._last_click.get(button, 0.0) < 0.05:
+                            setattr(m, button, 0)
+                        else:
+                            self._last_click[button] = now
             if l or r or o or lc or rc or oc or sc != 0.0 or rdx != 0.0 or rdy != 0.0:
                 self._last_pointer_activity = time.monotonic()
             exact = self._x11.active or self._has_kwin_pos or self._hyprctl or wl_exact or (self._gnome.active and not self._gnome.missing)

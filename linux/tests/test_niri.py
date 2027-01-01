@@ -15,6 +15,8 @@ from PySide6.QtCore import QPoint, QRect
 from catcursor.cursor_hide import WaylandCursorHider, _detect_desktop_kind
 from catcursor.platform_linux import PointerTracker, _TouchpadState, _WlCursorCapture
 
+os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)  # on Hyprland the tracker would ask for the real pointer
+
 
 class _FakeEcodes:
     BTN_TOUCH = 330
