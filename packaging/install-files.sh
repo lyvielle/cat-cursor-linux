@@ -20,8 +20,9 @@ sed "1s|.*|#!$py|" "$src/linux/cat-cursor" > "$app/cat-cursor"
 chmod 755 "$app/cat-cursor"
 ln -sf ../share/cat-cursor/cat-cursor "$dest$prefix/bin/cat-cursor"
 
-# Native fallback renderer and Wayland idle detection
-gcc ${CFLAGS:--O2} ${LDFLAGS:-} -O3 -fopenmp -shared -fPIC "$src/linux/catcursor/_shader.c" "$src/linux/catcursor/_wlidle.c" \
+# Native fallback renderer, Wayland idle detection, and cursor capture
+gcc ${CFLAGS:--O2} ${LDFLAGS:-} -O3 -fopenmp -shared -fPIC \
+    "$src/linux/catcursor/_shader.c" "$src/linux/catcursor/_wlidle.c" "$src/linux/catcursor/_wlcursor.c" \
     -lm -ldl -lpthread -o "$dest$prefix/lib/cat-cursor/_catshader.so"
 
 for sz in 48 128 256 512; do

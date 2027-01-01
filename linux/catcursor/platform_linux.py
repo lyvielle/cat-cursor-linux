@@ -29,6 +29,9 @@ def is_wayland() -> bool:
     return os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY"))
 
 
+def is_niri() -> bool:
+    desk = (os.environ.get("XDG_CURRENT_DESKTOP", "") + " " + os.environ.get("DESKTOP_SESSION", "")).lower()
+    return bool(os.environ.get("NIRI_SOCKET")) or "niri" in desk
 def wayland_session() -> bool:
     """The session, not the Qt platform: on GNOME the app runs through XWayland inside a Wayland session."""
     return os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or bool(os.environ.get("WAYLAND_DISPLAY"))
@@ -388,8 +391,245 @@ class _AppLaunchMonitor(QObject):
         self.active = False
 
 
+class _TouchpadState:
+    """Converts EV_ABS touchpad single-finger motion and two-finger vertical scroll into relative deltas.
+    Supports both standard ABS_X/ABS_Y and Type-B ABS_MT_POSITION_X/Y (slot 0) fallback,
+    with gentle velocity-based acceleration to better approximate libinput."""
+
+    DEFAULT_PX_PER_MM = 14.0
+    DEFAULT_SCROLL_PER_MM = 0.6
+    TAP_MAX_SEC = 0.22
+    TAP_MAX_MM = 3.0
+
+    def __init__(
+        self,
+        scale_x: float,
+        scale_y: float,
+        scroll_scale: float,
+        has_tool_keys: bool = True,
+        res_x: float = 0.0,
+        res_y: float = 0.0,
+    ) -> None:
+        self.scale_x = scale_x
+        self.scale_y = scale_y
+        self.scroll_scale = scroll_scale
+        self.has_tool_keys = has_tool_keys
+        self._res_x = res_x
+        self._res_y = res_y
+        self._tap_enabled = os.environ.get("CATCURSOR_TOUCHPAD_TAP", "1") != "0"
+        self._touching = False
+        self._one_finger = False
+        self._two_finger = False
+        self._other_finger = False
+        self._mt_slot = 0
+        self._saw_abs_xy = False
+        self._cur_x: Optional[int] = None
+        self._cur_y: Optional[int] = None
+        self._mt_x: Optional[int] = None
+        self._mt_y: Optional[int] = None
+        self._prev_x: Optional[int] = None
+        self._prev_y: Optional[int] = None
+        self._mode: Optional[str] = None
+        self._last_syn_t: float = 0.0
+        self._tap_down_t: Optional[float] = None
+        self._tap_down_x: Optional[int] = None
+        self._tap_down_y: Optional[int] = None
+        self._tap_max_dist_mm: float = 0.0
+        self._tap_max_fingers: int = 0
+        self._tap_saw_physical_btn: bool = False
+        self._pending_tap: int = 0
+
+    @classmethod
+    def from_abs_info(cls, abs_x, abs_y, has_tool_keys: bool = True) -> _TouchpadState:
+        px_per_mm = cls.DEFAULT_PX_PER_MM
+        env_speed = os.environ.get("CATCURSOR_TOUCHPAD_PX_PER_MM", "")
+        if env_speed:
+            try:
+                val = float(env_speed)
+                if val > 0.0:
+                    px_per_mm = val
+            except ValueError:
+                pass
+
+        res_x = float(getattr(abs_x, "resolution", 0) or 0)
+        res_y = float(getattr(abs_y, "resolution", 0) or 0)
+        if res_x > 0.0:
+            scale_x = px_per_mm / res_x
+        else:
+            span_x = max(1, int(getattr(abs_x, "max", 1000)) - int(getattr(abs_x, "min", 0)))
+            scale_x = 1200.0 / float(span_x)
+
+        if res_y > 0.0:
+            scale_y = px_per_mm / res_y
+            scroll_scale = cls.DEFAULT_SCROLL_PER_MM / res_y
+        else:
+            span_y = max(1, int(getattr(abs_y, "max", 1000)) - int(getattr(abs_y, "min", 0)))
+            scale_y = 800.0 / float(span_y)
+            scroll_scale = 36.0 / float(span_y)
+
+        return cls(scale_x, scale_y, scroll_scale, has_tool_keys=has_tool_keys, res_x=res_x, res_y=res_y)
+
+    def reset(self) -> None:
+        self._mode = None
+        self._prev_x = None
+        self._prev_y = None
+        self._last_syn_t = 0.0
+        self._tap_down_t = None
+        self._tap_down_x = None
+        self._tap_down_y = None
+        self._tap_max_dist_mm = 0.0
+        self._tap_max_fingers = 0
+        self._tap_saw_physical_btn = False
+
+    def notify_physical_button(self) -> None:
+        self._tap_saw_physical_btn = True
+
+    def pop_tap(self) -> int:
+        btn = self._pending_tap
+        self._pending_tap = 0
+        return btn
+
+    def feed_key(self, code: int, value: int, ecodes) -> None:
+        down = value != 0
+        if code == ecodes.BTN_TOUCH:
+            self._touching = down
+        elif code == getattr(ecodes, "BTN_TOOL_FINGER", -1):
+            self._one_finger = down
+        elif code == getattr(ecodes, "BTN_TOOL_DOUBLETAP", -1):
+            self._two_finger = down
+        elif code in (
+            getattr(ecodes, "BTN_TOOL_TRIPLETAP", -1),
+            getattr(ecodes, "BTN_TOOL_QUADTAP", -1),
+            getattr(ecodes, "BTN_TOOL_QUINTTAP", -1),
+        ):
+            self._other_finger = down
+
+    def feed_abs(self, code: int, value: int, ecodes) -> None:
+        if code == ecodes.ABS_X:
+            self._cur_x = int(value)
+            self._saw_abs_xy = True
+        elif code == ecodes.ABS_Y:
+            self._cur_y = int(value)
+            self._saw_abs_xy = True
+        elif code == getattr(ecodes, "ABS_MT_SLOT", -1):
+            self._mt_slot = int(value)
+        elif code == getattr(ecodes, "ABS_MT_POSITION_X", -1) and self._mt_slot == 0:
+            self._mt_x = int(value)
+        elif code == getattr(ecodes, "ABS_MT_POSITION_Y", -1) and self._mt_slot == 0:
+            self._mt_y = int(value)
+        elif code == getattr(ecodes, "ABS_MT_TRACKING_ID", -1) and self._mt_slot == 0 and int(value) < 0:
+            self._mt_x = None
+            self._mt_y = None
+
+    def commit_frame(self, now: Optional[float] = None) -> tuple[float, float, float]:
+        """Call on EV_SYN/SYN_REPORT. Returns (dx, dy, scroll)."""
+        if now is None:
+            now = time.monotonic()
+
+        use_x = self._cur_x if self._saw_abs_xy else self._mt_x
+        use_y = self._cur_y if self._saw_abs_xy else self._mt_y
+        if use_x is None:
+            use_x = self._mt_x
+        if use_y is None:
+            use_y = self._mt_y
+
+        # Track quick taps (1/2/3-finger) because libinput synthesizes tap-to-click
+        # inside the compositor without emitting BTN_LEFT/BTN_RIGHT on evdev.
+        if self._touching:
+            fingers = 3 if self._other_finger else (2 if self._two_finger else (1 if self._one_finger else 0))
+            if self._tap_down_t is None:
+                self._tap_down_t = now
+                self._tap_down_x = use_x
+                self._tap_down_y = use_y
+                self._tap_max_dist_mm = 0.0
+                self._tap_max_fingers = fingers
+                self._tap_saw_physical_btn = False
+            else:
+                if fingers > self._tap_max_fingers:
+                    self._tap_max_fingers = fingers
+                if self._tap_down_x is None and use_x is not None:
+                    self._tap_down_x = use_x
+                if self._tap_down_y is None and use_y is not None:
+                    self._tap_down_y = use_y
+                if (
+                    self._tap_down_x is not None
+                    and self._tap_down_y is not None
+                    and use_x is not None
+                    and use_y is not None
+                ):
+                    dx_mm = (use_x - self._tap_down_x) / (self._res_x if self._res_x > 0.0 else 32.0)
+                    dy_mm = (use_y - self._tap_down_y) / (self._res_y if self._res_y > 0.0 else 32.0)
+                    dist_mm = (dx_mm * dx_mm + dy_mm * dy_mm) ** 0.5
+                    if dist_mm > self._tap_max_dist_mm:
+                        self._tap_max_dist_mm = dist_mm
+        elif self._tap_down_t is not None:
+            dur = now - self._tap_down_t
+            fingers = self._tap_max_fingers or (1 if not self.has_tool_keys else 0)
+            if (
+                self._tap_enabled
+                and not self._tap_saw_physical_btn
+                and 0.0 <= dur <= self.TAP_MAX_SEC
+                and self._tap_max_dist_mm <= self.TAP_MAX_MM
+                and fingers in (1, 2, 3)
+            ):
+                self._pending_tap = fingers
+            self._tap_down_t = None
+            self._tap_down_x = None
+            self._tap_down_y = None
+            self._tap_max_dist_mm = 0.0
+            self._tap_max_fingers = 0
+            self._tap_saw_physical_btn = False
+
+        if not self._touching or self._other_finger:
+            mode = None
+        elif self._two_finger:
+            mode = "scroll"
+        elif self._one_finger or not self.has_tool_keys:
+            mode = "move"
+        else:
+            mode = None
+
+        if mode is None:
+            self._mode = None
+            self._prev_x = None
+            self._prev_y = None
+            self._last_syn_t = 0.0
+            return (0.0, 0.0, 0.0)
+
+        if use_x is None or use_y is None:
+            self._mode = mode
+            return (0.0, 0.0, 0.0)
+
+        if mode != self._mode or self._prev_x is None or self._prev_y is None:
+            self._mode = mode
+            self._prev_x = use_x
+            self._prev_y = use_y
+            self._last_syn_t = now
+            return (0.0, 0.0, 0.0)
+
+        raw_dx = use_x - self._prev_x
+        raw_dy = use_y - self._prev_y
+        self._prev_x = use_x
+        self._prev_y = use_y
+        dt = max(0.004, min(0.05, now - self._last_syn_t)) if self._last_syn_t > 0.0 else 0.008
+        self._last_syn_t = now
+
+        if mode == "move":
+            dx = raw_dx * self.scale_x
+            dy = raw_dy * self.scale_y
+            # Mild velocity-based gain so slow moves stay steady and quick swipes cross the screen
+            if self._res_x > 0.0 and self._res_y > 0.0:
+                mm_s = ((raw_dx / self._res_x) ** 2 + (raw_dy / self._res_y) ** 2) ** 0.5 / dt
+                gain = max(0.75, min(2.2, 0.75 + mm_s / 180.0))
+                dx *= gain
+                dy *= gain
+            return (dx, dy, 0.0)
+        return (0.0, 0.0, -raw_dy * self.scroll_scale)
+
+
 class _EvdevMouseListener:
-    """Pointer-only evdev listener for global clicks, right-clicks, drag holds, and standard/hi-res scroll wheel.
+    """Pointer-only evdev listener for global clicks, right-clicks, drag holds, standard/hi-res scroll wheel,
+    and relative motion (including EV_ABS touchpad fallback).
     Rejects keyboards and hotplug-rescans for mice."""
 
     def __init__(self) -> None:
@@ -407,6 +647,7 @@ class _EvdevMouseListener:
         self._scroll = 0.0
         self._rel_dx = 0.0
         self._rel_dy = 0.0
+        self._last_activity = 0.0
 
     @staticmethod
     def _is_pointer(keys: set, rels: set, abss: set) -> bool:
@@ -432,10 +673,29 @@ class _EvdevMouseListener:
                 caps = dev.capabilities()
                 keys = set(caps.get(ecodes.EV_KEY, []))
                 rels = set(caps.get(ecodes.EV_REL, []))
-                abss = {a[0] if isinstance(a, tuple) else a for a in caps.get(ecodes.EV_ABS, [])}
-                if cls._is_pointer(keys, rels, abss):
+                abs_info = {}
+                for item in caps.get(ecodes.EV_ABS, []):
+                    if isinstance(item, tuple) and len(item) == 2:
+                        abs_info[item[0]] = item[1]
+                    else:
+                        abs_info[item] = None
+                if cls._is_pointer(keys, rels, set(abs_info)):
                     has_hi_res = (rel_wheel_hi in rels) or (rel_hwheel_hi in rels)
-                    devices.append((dev, has_hi_res))
+                    touchpad: Optional[_TouchpadState] = None
+                    if (
+                        ecodes.REL_X not in rels
+                        and ecodes.REL_Y not in rels
+                        and ecodes.ABS_X in abs_info
+                        and ecodes.ABS_Y in abs_info
+                        and (ecodes.BTN_TOUCH in keys or ecodes.BTN_TOOL_FINGER in keys)
+                    ):
+                        has_tool_keys = (ecodes.BTN_TOOL_FINGER in keys) or (ecodes.BTN_TOOL_DOUBLETAP in keys)
+                        touchpad = _TouchpadState.from_abs_info(
+                            abs_info[ecodes.ABS_X],
+                            abs_info[ecodes.ABS_Y],
+                            has_tool_keys=has_tool_keys,
+                        )
+                    devices.append((dev, has_hi_res, touchpad))
                 else:
                     dev.close()
             except Exception:
@@ -468,8 +728,9 @@ class _EvdevMouseListener:
             getattr(ecodes, "BTN_SIDE", 275),
             getattr(ecodes, "BTN_EXTRA", 276),
         }
+        syn_dropped = getattr(ecodes, "SYN_DROPPED", 3)
 
-        fd_map: dict[int, tuple] = {d.fd: (d, hi) for d, hi in initial_devices}
+        fd_map: dict[int, tuple] = {d.fd: (d, hi, tp) for d, hi, tp in initial_devices}
         last_scan = time.monotonic()
 
         try:
@@ -477,12 +738,12 @@ class _EvdevMouseListener:
                 now = time.monotonic()
                 if (not fd_map and now - last_scan >= 2.0) or (now - last_scan >= 8.0):
                     last_scan = now
-                    known_paths = {d.path for d, _ in fd_map.values()}
-                    for dev, hi in self._open_pointer_devices():
+                    known_paths = {d.path for d, _, _ in fd_map.values()}
+                    for dev, hi, tp in self._open_pointer_devices():
                         if dev.path in known_paths:
                             dev.close()
                         else:
-                            fd_map[dev.fd] = (dev, hi)
+                            fd_map[dev.fd] = (dev, hi, tp)
                     self.device_count = len(fd_map)
                     self.active = self.device_count > 0
 
@@ -495,7 +756,7 @@ class _EvdevMouseListener:
                 except OSError:
                     # Clean up closed descriptors
                     for fd in list(fd_map.keys()):
-                        dev, _ = fd_map[fd]
+                        dev, _, _ = fd_map[fd]
                         try:
                             os.fstat(fd)
                         except OSError:
@@ -512,11 +773,16 @@ class _EvdevMouseListener:
                     entry = fd_map.get(fd)
                     if entry is None:
                         continue
-                    dev, has_hi_res = entry
+                    dev, has_hi_res, touchpad = entry
                     try:
                         for ev in dev.read():
-                            with self._lock:
-                                if ev.type == ecodes.EV_KEY:
+                            if ev.type == ecodes.EV_KEY:
+                                if touchpad is not None:
+                                    touchpad.feed_key(ev.code, ev.value, ecodes)
+                                    if ev.value != 0 and ev.code in (ecodes.BTN_LEFT, ecodes.BTN_RIGHT, ecodes.BTN_MIDDLE):
+                                        touchpad.notify_physical_button()
+                                with self._lock:
+                                    self._last_activity = time.monotonic()
                                     down = ev.value != 0
                                     if ev.code == ecodes.BTN_LEFT:
                                         if down and not self._left:
@@ -530,7 +796,9 @@ class _EvdevMouseListener:
                                         if down and not self._other:
                                             self._other_clicks += 1
                                         self._other = down
-                                elif ev.type == ecodes.EV_REL:
+                            elif ev.type == ecodes.EV_REL:
+                                with self._lock:
+                                    self._last_activity = time.monotonic()
                                     if ev.code == rel_wheel_hi:
                                         self._scroll += (ev.value / 120.0) * 6.0
                                     elif ev.code == rel_hwheel_hi:
@@ -543,6 +811,30 @@ class _EvdevMouseListener:
                                         self._rel_dx += ev.value
                                     elif ev.code == ecodes.REL_Y:
                                         self._rel_dy += ev.value
+                            elif ev.type == ecodes.EV_ABS and touchpad is not None:
+                                touchpad.feed_abs(ev.code, ev.value, ecodes)
+                                with self._lock:
+                                    self._last_activity = time.monotonic()
+                            elif ev.type == ecodes.EV_SYN and touchpad is not None:
+                                if ev.code == syn_dropped:
+                                    touchpad.reset()
+                                elif ev.code == ecodes.SYN_REPORT:
+                                    tdx, tdv, tsc = touchpad.commit_frame()
+                                    tap_btn = touchpad.pop_tap()
+                                    if tdx != 0.0 or tdv != 0.0 or tsc != 0.0 or tap_btn:
+                                        with self._lock:
+                                            self._last_activity = time.monotonic()
+                                            self._rel_dx += tdx
+                                            self._rel_dy += tdv
+                                            self._scroll += tsc
+                                            if tap_btn == 1:
+                                                self._left_clicks += 1
+                                            elif tap_btn == 2:
+                                                self._right_clicks += 1
+                                            elif tap_btn == 3:
+                                                self._other_clicks += 1
+                    except BlockingIOError:
+                        continue
                     except OSError:
                         fd_map.pop(fd, None)
                         try:
@@ -552,11 +844,16 @@ class _EvdevMouseListener:
                         self.device_count = len(fd_map)
                         self.active = self.device_count > 0
         finally:
-            for dev, _ in fd_map.values():
+            for dev, _, _ in fd_map.values():
                 try:
                     dev.close()
                 except Exception:
                     pass
+
+    @property
+    def last_activity(self) -> float:
+        with self._lock:
+            return self._last_activity
 
     def drain(self) -> tuple[bool, bool, bool, int, int, int, float, float, float]:
         with self._lock:
@@ -886,6 +1183,154 @@ class _IdleTypingMonitor:
         self._started = False
 
 
+class _WlCursorCapture:
+    """Exact cursor position via Wayland ext_image_copy_capture_cursor_session_v1.
+    Creates cursor-only sessions (no frame capture, no portal dialog) on compositors
+    such as niri, Sway/wlroots, and COSMIC."""
+
+    def __init__(self) -> None:
+        self._lib = None
+        self._started = False
+        self._last_seq: int = 0
+
+    def start(self) -> bool:
+        if self._started or not wayland_session():
+            return False
+        if is_gnome() or os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+            return False
+        try:
+            from .renderer import Renderer
+            lib = Renderer.shared()._lib
+            lib.wl_cursor_start.argtypes = []
+            lib.wl_cursor_start.restype = ctypes.c_int
+            lib.wl_cursor_is_active.argtypes = []
+            lib.wl_cursor_is_active.restype = ctypes.c_int
+            lib.wl_cursor_has_pos.argtypes = []
+            lib.wl_cursor_has_pos.restype = ctypes.c_int
+            lib.wl_cursor_poll.argtypes = [
+                ctypes.c_char_p, ctypes.c_int,
+                ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int32),
+                ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int32),
+                ctypes.POINTER(ctypes.c_int32),
+                ctypes.POINTER(ctypes.c_int32), ctypes.POINTER(ctypes.c_int32),
+                ctypes.POINTER(ctypes.c_int32),
+            ]
+            lib.wl_cursor_poll.restype = ctypes.c_uint64
+            lib.wl_cursor_stop.argtypes = []
+            lib.wl_cursor_stop.restype = None
+            self._lib = lib
+            self._started = bool(lib.wl_cursor_start())
+            if os.environ.get("CATCURSOR_DEBUG") == "1":
+                print(f"[wlcursor] start() -> {self._started}", flush=True)
+            return self._started
+        except Exception as exc:
+            if os.environ.get("CATCURSOR_DEBUG") == "1":
+                print(f"[wlcursor] start() error: {exc}", flush=True)
+            self._lib = None
+            self._started = False
+            return False
+
+    @property
+    def active(self) -> bool:
+        if not self._started or self._lib is None:
+            return False
+        try:
+            return bool(self._lib.wl_cursor_is_active())
+        except Exception:
+            return False
+
+    @property
+    def has_pos(self) -> bool:
+        if not self._started or self._lib is None:
+            return False
+        try:
+            return bool(self._lib.wl_cursor_has_pos())
+        except Exception:
+            return False
+
+    @staticmethod
+    def _to_global_logical(
+        out_name: str,
+        raw_x: int,
+        raw_y: int,
+        buf_w: int,
+        buf_h: int,
+        transform: int,
+        out_x: int,
+        out_y: int,
+        scale: int,
+        screens: list[QScreen],
+    ) -> tuple[float, float]:
+        tw, th = (buf_h, buf_w) if transform in (1, 3, 5, 7) else (buf_w, buf_h)
+        target: Optional[QScreen] = None
+        if out_name:
+            for sc in screens:
+                if sc.name() == out_name:
+                    target = sc
+                    break
+        if target is None and len(screens) == 1:
+            target = screens[0]
+
+        if target is not None:
+            sg = target.geometry()
+            if tw > 0 and th > 0:
+                return (
+                    float(sg.x()) + raw_x * (float(sg.width()) / float(tw)),
+                    float(sg.y()) + raw_y * (float(sg.height()) / float(th)),
+                )
+            dpr = max(1.0, float(target.devicePixelRatio()))
+            return (float(sg.x()) + raw_x / dpr, float(sg.y()) + raw_y / dpr)
+
+        s = float(max(1, scale))
+        return (float(out_x) + raw_x / s, float(out_y) + raw_y / s)
+
+    def poll(self) -> Optional[tuple[float, float, bool]]:
+        """Returns (global_x, global_y, moved_since_last_poll) or None if no position yet."""
+        if not self._started or self._lib is None:
+            return None
+        name_buf = ctypes.create_string_buffer(64)
+        rx = ctypes.c_int32(0)
+        ry = ctypes.c_int32(0)
+        bw = ctypes.c_int32(0)
+        bh = ctypes.c_int32(0)
+        tr = ctypes.c_int32(0)
+        ox = ctypes.c_int32(0)
+        oy = ctypes.c_int32(0)
+        sc = ctypes.c_int32(1)
+        seq = int(self._lib.wl_cursor_poll(
+            name_buf, 64,
+            ctypes.byref(rx), ctypes.byref(ry),
+            ctypes.byref(bw), ctypes.byref(bh),
+            ctypes.byref(tr),
+            ctypes.byref(ox), ctypes.byref(oy),
+            ctypes.byref(sc),
+        ))
+        if seq == 0:
+            return None
+        changed = seq != self._last_seq
+        self._last_seq = seq
+        out_name = name_buf.value.decode("utf-8", "replace")
+        gx, gy = self._to_global_logical(
+            out_name,
+            int(rx.value), int(ry.value),
+            int(bw.value), int(bh.value),
+            int(tr.value),
+            int(ox.value), int(oy.value),
+            int(sc.value),
+            QGuiApplication.screens(),
+        )
+        return (gx, gy, changed)
+
+    def stop(self) -> None:
+        if self._started and self._lib is not None:
+            try:
+                self._lib.wl_cursor_stop()
+            except Exception:
+                pass
+        self._started = False
+        self._last_seq = 0
+
+
 def _hyprland_socket() -> Optional[str]:
     sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
     if not sig:
@@ -920,18 +1365,32 @@ class PointerTracker:
         self._launches = _AppLaunchMonitor(self._on_app_launch)
         self._vol = VolumeMonitor()
         self._typing = _IdleTypingMonitor()
+        self._wl_cursor_pos = _WlCursorCapture()
         self._wl_cursor = WaylandCursorHider()
         self._hyprctl = shutil.which("hyprctl") if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") else None
         self._hypr_sock = _hyprland_socket()
         self._pos_x: float = 400.0
         self._pos_y: float = 400.0
+        self._last_qt_pos: Optional[tuple[float, float]] = None
         self._has_kwin_pos: bool = False
         self._screen_h: float = 1080.0
         self._busy_until: float = 0.0
         self._menu_open: bool = False
+        self._last_pointer_activity: float = 0.0
+        self._debug_pointer: bool = os.environ.get("CATCURSOR_DEBUG") == "1"
+        self._last_debug_t: float = 0.0
 
     def poll_typing_pulse(self, mouse_idle_sec: float) -> bool:
-        return self._typing.poll_typing_pulse(mouse_idle_sec)
+        now = time.monotonic()
+        last_ptr = max(self._last_pointer_activity, self._evdev.last_activity)
+        # Always consume wl_idle_poll so pointer-triggered resumes cannot fire later as fake typing.
+        pulse = self._typing.poll_typing_pulse(mouse_idle_sec)
+        if not pulse:
+            return False
+        # Wayland ext_idle_notifier_v1 fires on clicks, releases, touchpad taps, and edge-clamped moves.
+        if (now - last_ptr) < 0.75 or mouse_idle_sec < 0.45:
+            return False
+        return True
 
     @property
     def backend_name(self) -> str:
@@ -944,6 +1403,10 @@ class PointerTracker:
             parts.append("Hyprland Wayland")
         elif self._gnome.active:
             parts.append("GNOME Wayland (extension off: log out and in once)" if self._gnome.missing else "GNOME Wayland (extension)")
+        elif is_niri():
+            parts.append("niri Wayland (ext-capture cursor)" if self._wl_cursor_pos.active else "niri Wayland")
+        elif self._wl_cursor_pos.active:
+            parts.append("Wayland (ext-capture cursor)")
         else:
             parts.append("Wayland (Qt)" if is_wayland() else "Qt")
 
@@ -984,10 +1447,14 @@ class PointerTracker:
     def start(self, screen_h: float) -> None:
         self._screen_h = max(1.0, screen_h)
         qp = QCursor.pos()
-        self._pos_x, self._pos_y = float(qp.x()), float(qp.y())
+        cur_qt = (float(qp.x()), float(qp.y()))
+        self._last_qt_pos = cur_qt
+        if cur_qt != (0.0, 0.0) or not is_wayland():
+            self._pos_x, self._pos_y = cur_qt
 
         if not self._x11.start() and not self._gnome.start():
-            self._kwin.start()
+            if not self._kwin.start() and not self._hypr_sock and not self._hyprctl:
+                self._wl_cursor_pos.start()
         # Start pointer-only evdev on both Wayland and X11 for clicks, drags, and hi-res scroll wheel
         self._evdev.start()
         self._launches.start()
@@ -1006,6 +1473,7 @@ class PointerTracker:
         m = MouseSample()
         px, py = self._pos_x, self._pos_y
 
+        wl_exact = False
         if self._x11.active:
             res = self._x11.poll()
             if res is not None:
@@ -1028,11 +1496,23 @@ class PointerTracker:
                         self._pos_x, self._pos_y = px, py
                 except Exception:
                     pass
+            elif self._wl_cursor_pos.active and not self._has_kwin_pos:
+                res = self._wl_cursor_pos.poll()
+                if res is not None:
+                    gx, gy, changed = res
+                    px, py = gx, gy
+                    self._pos_x, self._pos_y = px, py
+                    wl_exact = True
+                    if changed:
+                        self._last_pointer_activity = time.monotonic()
             elif not self._has_kwin_pos:
                 qp = QCursor.pos()
-                if qp.x() != 0 or qp.y() != 0:
-                    px, py = float(qp.x()), float(qp.y())
+                cur_qt = (float(qp.x()), float(qp.y()))
+                if cur_qt != (0.0, 0.0) and cur_qt != self._last_qt_pos:
+                    px, py = cur_qt
                     self._pos_x, self._pos_y = px, py
+                    self._last_qt_pos = cur_qt
+                    self._last_pointer_activity = time.monotonic()
 
         if self._evdev.active:
             l, r, o, lc, rc, oc, sc, rdx, rdy = self._evdev.drain()
@@ -1043,11 +1523,22 @@ class PointerTracker:
             m.right_clicks = max(m.right_clicks, rc)
             m.other_clicks = max(m.other_clicks, oc)
             m.scroll += sc
-            exact = self._x11.active or self._has_kwin_pos or self._hyprctl or (self._gnome.active and not self._gnome.missing)
+            if l or r or o or lc or rc or oc or sc != 0.0 or rdx != 0.0 or rdy != 0.0:
+                self._last_pointer_activity = time.monotonic()
+            exact = self._x11.active or self._has_kwin_pos or self._hyprctl or wl_exact or (self._gnome.active and not self._gnome.missing)
             if not exact and (rdx != 0.0 or rdy != 0.0):  # no compositor will tell: follow the mouse's own movement
                 px = max(screen_x, min(screen_x + screen_w, self._pos_x + rdx))
                 py = max(screen_y, min(screen_y + screen_h, self._pos_y + rdy))
                 self._pos_x, self._pos_y = px, py
+            if self._debug_pointer and (rdx != 0.0 or rdy != 0.0 or lc or rc or oc or sc != 0.0 or wl_exact):
+                now = time.monotonic()
+                if now - self._last_debug_t > 0.15:
+                    self._last_debug_t = now
+                    print(
+                        f"[cat-cursor] exact={exact} wl={wl_exact} pos=({px:.1f},{py:.1f}) rel=({rdx:.2f},{rdy:.2f}) "
+                        f"clicks=({lc},{rc},{oc}) held=({l},{r},{o}) scroll={sc:.2f}",
+                        flush=True,
+                    )
 
         local_x = px - screen_x
         local_y_up = screen_h - (py - screen_y)
@@ -1061,6 +1552,7 @@ class PointerTracker:
         self._wl_cursor.restore()
         self._vol.stop()
         self._typing.stop()
+        self._wl_cursor_pos.stop()
         self._launches.stop()
         self._evdev.stop()
         self._kwin.stop()

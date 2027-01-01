@@ -170,10 +170,12 @@ def _saved_theme_file(create_dir: bool = False) -> Path:
 
 def _detect_desktop_kind() -> str:
     desk = (os.environ.get("XDG_CURRENT_DESKTOP", "") + " " + os.environ.get("DESKTOP_SESSION", "")).lower()
-    if "kde" in desk or "plasma" in desk:
-        return "kde"
     if os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
         return "hyprland"
+    if os.environ.get("NIRI_SOCKET") or "niri" in desk:
+        return "niri"
+    if "kde" in desk or "plasma" in desk:
+        return "kde"
     if "gnome" in desk or "ubuntu" in desk or "cinnamon" in desk:
         return "gnome"
     if shutil.which("plasma-apply-cursortheme"):
